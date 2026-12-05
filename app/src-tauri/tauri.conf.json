@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "File Shell",
+  "version": "0.11.0",
+  "identifier": "com.fileshell.app",
+  "build": {
+    "frontendDist": "../../server/static"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

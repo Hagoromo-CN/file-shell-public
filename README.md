@@ -36,7 +36,7 @@
 |---|---|---|
 | 后端 | **Rust + axum + tokio** | 2026-12-05 由 Python/FastAPI 重写；为 Tauri 桌面壳与移动端集成扫清技术债（Python 无移动端运行时） |
 | 前端 | 原生 JS（零依赖） | XHR 上传进度、canvas 二维码、localStorage 续传会话 |
-| 桌面壳 | Tauri（已验证） | 系统 WebView，替代本机渲染层卡死的 Electron |
+| 桌面壳 | **Tauri（已集成）**：`app/` 链 file-shell 库单进程运行，系统 WebView |
 
 ## 快速开始
 
@@ -93,19 +93,27 @@ bash start.sh                          # 或 server/target/release/file-shell
 ## 项目结构
 
 ```
-server/            Rust 后端
+server/            Rust 后端（库 + CLI 双目标）
   Cargo.toml       依赖（axum/tokio/serde/unicode-normalization…）
   src/
-    main.rs        入口：配置、端口探测、路由、残留会话清理
+    lib.rs         库入口：file_shell::run()（Tauri 壳/移动端链进来用）
+    main.rs        CLI 薄壳：读端口 → run()
     api.rs         页面/接口/单文件上传/下载（Range）
     chunked.rs     分片三接口 + confirm 门禁 + 流式文件读取（spawn_blocking）
     confirm.rs     接收方确认机制：报备/查询/确认 + 暂存区 + TTL 清理
     netinfo.rs     本机可访问 IP 探测（UDP 探针 + 主机名反查）
     filenames.rs   文件名安全清理（含 7 个单元测试）
   static/          前端：index.html / app.css / app.js / qrcode.js
-desktop/          Electron 桌面壳（拉起 Rust 后端；Tauri 集成验证中）
+
+app/               Tauri 桌面壳（主壳，单进程链 file-shell 库）
+  src-tauri/
+    Cargo.toml     依赖（tauri + file-shell 路径依赖）
+    tauri.conf.json 配置（frontendDist 指向 server/static）
+    src/main.rs    后端 tokio 任务 + WebView 窗口（随机端口）
+
+desktop/          Electron 桌面壳（备用；本机渲染层卡死，日常用 Tauri 壳）
 tools/
-  selftest.py     七项自测（纯标准库，测任何后端通用）
+  selftest.py     九项自测（纯标准库，测任何后端通用）
   qr_verify.py    二维码四层交叉验证
 downloads/        收到的文件（运行时生成，不入库）
 ```
@@ -118,7 +126,10 @@ cargo build            # debug 构建
 cargo test             # 单元测试（文件名安全等）
 cargo build --release  # 发布构建
 
-python tools/selftest.py          # 对运行中的服务跑七项自测
+# Tauri 桌面壳（单进程：后端 + 窗口）
+cd app/src-tauri && cargo run
+
+python tools/selftest.py          # 对运行中的服务跑九项自测
 python tools/selftest.py 49045    # 指定端口
 ```
 
@@ -131,7 +142,7 @@ python tools/selftest.py 49045    # 指定端口
 - [x] 上传侧分片断点续传
 - [x] 传输完成系统通知
 - [x] 接收方"确认接收"机制
-- [ ] Tauri 桌面壳集成（移动端复用后端）
+- [x] Tauri 桌面壳集成（单进程链 file-shell 库，移动端可复用）
 - [ ] HTTPS 自签证书 / PIN 配对 / SHA-256 校验 / 文件夹传输 / 剪贴板文本互传
 
 ## 已知限制

@@ -4,6 +4,14 @@ version = "0.11.0"
 edition = "2021"
 description = "File Shell 传输引擎（Rust 重写版，替代原 Python/FastAPI 后端）"
 
+# 库目标：Tauri 桌面壳 / 移动端直接链进来用（见 src/lib.rs）
+# 注意：Rust 库名不允许连字符，必须用下划线（包名保持 file-shell）
+[lib]
+name = "file_shell"
+path = "src/lib.rs"
+
+# bin 目标（src/main.rs）自动识别：命令行直接跑后端
+
 # 为什么选 axum：tokio 生态里最主流的 Web 框架，文档全、社区大，
 # 而且 multipart 解析（分块上传必需）开箱即用。
 [dependencies]

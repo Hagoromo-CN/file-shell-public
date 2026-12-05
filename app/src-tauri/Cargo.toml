@@ -1,0 +1,14 @@
+[package]
+name = "file-shell-app"
+version = "0.11.0"
+edition = "2021"
+description = "File Shell Tauri 桌面壳（链 file-shell 库，单进程）"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 后端直接链进来当库（server/ 的 lib 目标）——单进程跑后端 + 窗口
+# 依赖写【包名】file-shell（带连字符）；use 时用【库名】file_shell（下划线）
+file-shell = { path = "../../server" }
+tauri = { version = "2", features = [] }

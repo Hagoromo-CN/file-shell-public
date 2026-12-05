@@ -1,5 +1,6 @@
 # ---- Rust 编译产物（可随时 cargo build --release 重新生成，不入库）----
 server/target/
+app/src-tauri/target/
 
 # ---- Node / Electron ----
 node_modules/
@@ -16,8 +17,8 @@ downloads/
 # ---- 自测临时目录（脚本会自动清理，这里是双保险）----
 .selftest-tmp/
 
-# ---- Tauri 验证项目（编译缓存可随时重新生成，不入库）----
-.tauri-verify/**/target/
+# ---- 桌面壳数据目录（Tauri userData 重定向到项目内，C 盘零残留）----
+.app-data/
 
 # ---- 操作系统 ----
 .DS_Store
