@@ -1,0 +1,46 @@
+{
+  "name": "file-shell",
+  "version": "0.1.0",
+  "description": "热点/局域网跨设备文件互传工具",
+  "main": "desktop/main.js",
+  "author": "File Shell",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "server": "server/target/release/file-shell.exe",
+    "desktop": "electron .",
+    "start": "concurrently -k -n SERVER,DESKTOP -c blue,green \"npm run server\" \"npm run desktop\"",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.fileshell.app",
+    "productName": "File Shell",
+    "files": [
+      "desktop/**/*",
+      "server/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "server"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
+  }
+}

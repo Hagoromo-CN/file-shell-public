@@ -1,0 +1,443 @@
+/*
+  app.css — File Shell 界面样式
+
+  设计取舍说明：
+  1. 所有样式都写在本地，不引 CDN。因为热点场景下设备可能完全没有外网，
+     一旦引了外部字体或框架，页面就会卡住等超时、显示成一团乱码。
+  2. 优先保证手机竖屏好按，因为实际用热点传文件时手机是主力。
+*/
+
+/* ---- 主题变量：改配色只需要改这里 ---- */
+:root {
+  --bg: #0f1115;
+  --card: #171a21;
+  --card-2: #1e222b;
+  --line: #2a2f3a;
+  --text: #e8eaf0;
+  --muted: #98a0b0;
+  --accent: #4f9cff;
+  --accent-2: #3d7fd6;
+  --ok: #43c98a;
+  --warn: #f0b429;
+  --err: #f0616d;
+  --radius: 14px;
+}
+
+/* ---- 深色/浅色自动跟随系统 ---- */
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fa;
+    --card: #ffffff;
+    --card-2: #f2f4f8;
+    --line: #e2e6ee;
+    --text: #1b1f27;
+    --muted: #5d6675;
+    --accent: #2f6fd0;
+    --accent-2: #245aae;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+               "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  /* viewport-fit=cover 配合这两行，避免内容被 iPhone 的刘海/圆角遮住 */
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* ---- 顶栏 ---- */
+.topbar {
+  padding: 20px 20px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.logo {
+  font-size: 30px;
+  line-height: 1;
+  filter: saturate(1.1);
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: .3px;
+}
+
+.sub {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+/* ---- 主体 ---- */
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 18px 20px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.card h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 620;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.hint.small { margin: 10px 0 0; font-size: 12px; word-break: break-all; }
+
+.badge {
+  display: inline-block;
+  min-width: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* ---- 地址列表 ---- */
+.address-list { display: flex; flex-direction: column; gap: 8px; }
+
+.addr-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.addr-url {
+  flex: 1;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 14px;
+  word-break: break-all;
+  user-select: all;   /* 单击即全选，方便长按复制 */
+}
+
+.addr-row.primary { border-color: var(--accent); }
+
+.tag {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ---- 按钮 ---- */
+.btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, opacity .15s;
+  /* 手指点击面积至少 44px，这是移动端可用性的底线 */
+  min-height: 44px;
+}
+
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.btn.primary:hover:not(:disabled) { background: var(--accent-2); }
+
+.btn:disabled { opacity: .42; cursor: not-allowed; }
+
+.btn.small { min-height: 32px; padding: 5px 12px; font-size: 13px; }
+.btn.ghost { background: transparent; }
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.actions .btn.primary { flex: 1; }
+
+/* ---- 拖拽区 ---- */
+.dropzone {
+  display: block;
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  background: var(--card-2);
+  padding: 26px 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+
+.dropzone:hover, .dropzone.hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card-2));
+}
+
+.dz-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;   /* 让点击穿透到 label，否则子元素会吃掉事件 */
+}
+
+.dz-icon { font-size: 26px; }
+.dz-inner strong { font-size: 15px; }
+.dz-inner span { color: var(--muted); font-size: 13px; }
+
+.drop-hint {
+  margin-top: 8px;
+  text-align: center;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---- 待发送队列 ---- */
+.queue {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.q-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-size { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.q-remove {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.q-remove:hover { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
+
+/* ---- 进度条 ---- */
+.progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.progress-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--card-2);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+  transition: width .18s ease-out;
+}
+
+.progress-text {
+  flex: none;
+  min-width: 88px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 状态文字 ---- */
+.status {
+  margin: 10px 0 0;
+  font-size: 13px;
+  min-height: 20px;
+  color: var(--muted);
+  word-break: break-word;
+}
+.status.ok { color: var(--ok); }
+.status.err { color: var(--err); }
+.status.warn { color: var(--warn); }
+
+/* ---- 文件列表 ---- */
+.file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.f-icon { flex: none; font-size: 18px; }
+
+.f-body { flex: 1; min-width: 0; }
+
+.f-name {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-meta {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  background: var(--card-2);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+/* ---- 页脚 ---- */
+.foot {
+  text-align: center;
+  padding: 0 20px 26px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---- 二维码区 ---- */
+.address-actions { margin-top: 12px; }
+
+.qr-block {
+  margin-top: 14px;
+  padding: 16px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.qr-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 二维码必须保持纯白底：扫码枪对对比度敏感，别用主题色染它 */
+#qrCanvas {
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 6px;
+  width: 200px;
+  height: 200px;
+  /* 防止高分屏上 canvas 被 CSS 拉伸模糊 */
+  image-rendering: pixelated;
+}
+
+.qr-hint {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+/* 点击地址行可切换二维码内容，给个可点击的视觉暗示 */
+.addr-row { cursor: pointer; }
+.addr-row:hover { border-color: var(--accent); }
+
+/* ---- 窄屏适配 ---- */
+@media (max-width: 480px) {
+  main { padding: 14px 12px 32px; gap: 14px; }
+  .card { padding: 15px 13px; }
+  .topbar { padding: 16px 14px 10px; }
+  .addr-row { flex-wrap: wrap; }
+  .addr-url { flex-basis: 100%; }
+}

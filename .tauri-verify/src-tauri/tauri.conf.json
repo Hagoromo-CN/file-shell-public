@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TauriVerify",
+  "version": "0.1.0",
+  "identifier": "com.fileshell.tauriverify",
+  "build": {
+    "frontendDist": "../web"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Tauri 渲染验证",
+        "width": 500,
+        "height": 400,
+        "x": 1900,
+        "y": 500,
+        "center": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

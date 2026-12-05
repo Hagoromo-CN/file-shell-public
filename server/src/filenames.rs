@@ -1,0 +1,157 @@
+//! filenames.rs — 上传文件名的安全清理
+//!
+//! 这一步非常重要，不能省：
+//! 恶意或异常的文件名可能长成 "../../Windows/System32/xxx"，
+//! 如果直接拿去拼路径，文件就会被写到 downloads 目录之外，
+//! 覆盖系统文件。这叫"路径穿越攻击"。
+
+use unicode_normalization::UnicodeNormalization;
+
+/// Windows 文件名里不允许出现的字符 + 控制字符。
+/// 用数组而不是字符串拼接（Rust 不允许 &str + &str 相加）。
+const BAD_CHARS: &str = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f<>?:\"|*";
+
+/// Windows 保留的设备名，用作文件名会出问题。
+const RESERVED: &str = "CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9 LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9";
+
+/// 把上传方给的文件名清理成安全可用的名字。
+///
+/// 与 Python 版 safe_name 行为逐条对齐：
+///   NFC 归一化 → 只保留最后一段（丢目录）→ 非法字符换下划线
+///   → 去结尾点/空格 → 保留名加前缀 → 长度截断到 120。
+pub fn safe_name(raw: &str) -> String {
+    // 1. Unicode NFC 归一化（Mac/iPhone 中文名常踩坑）
+    let mut name: String = raw.nfc().collect::<String>();
+    // 2. 反斜杠也当分隔符，统一成 '/' 后只取最后一段
+    name = name.replace('\\', "/");
+    let name = name.rsplit('/').next().unwrap_or("");
+    // 3. 非法字符换成下划线
+    let mut cleaned = String::with_capacity(name.len());
+    for c in name.chars() {
+        if BAD_CHARS.contains(c) {
+            cleaned.push('_');
+        } else {
+            cleaned.push(c);
+        }
+    }
+    // 4. Windows 不允许结尾是点或空格
+    let trimmed = cleaned.trim_end_matches(|c| c == '.' || c == ' ');
+    // 5. 保留名（CON/NUL/COM1…）前面加下划线。
+    //    与 Python 版正则 ^(CON|...)(\.|$) 对齐：精确等于保留名，或保留名后跟点。
+    let upper = trimmed.to_ascii_uppercase();
+    let reserved_hit = RESERVED.split_whitespace().any(|r| {
+        upper == *r || upper.starts_with(&format!("{}.", r))
+    });
+    let final_name = if reserved_hit {
+        format!("_{}", trimmed)
+    } else {
+        trimmed.to_string()
+    };
+    // 6. 长度截断（120 字符），空名兜底
+    let name: String = final_name.chars().take(120).collect();
+    if name.trim().is_empty() {
+        "未命名文件".to_string()
+    } else {
+        name
+    }
+}
+
+/// 词法归一化路径：去掉 "." 段（保留盘符/根组件，否则路径会变成
+/// 相对路径，按进程 CWD 解析 —— 这是个真实踩过的 bug）。
+fn normalize(path: &std::path::Path) -> std::path::PathBuf {
+    path.components()
+        .filter(|c| {
+            matches!(
+                c,
+                std::path::Component::RootDir | std::path::Component::Normal(_)
+            )
+        })
+        .collect()
+}
+
+/// 拼完路径后再验证一次它确实躺在 downloads 里面（第二层防护）。
+///
+/// 注意：这里不能用 canonicalize 校验目标文件 —— 文件还没传上来时它不存在，
+/// canonicalize 会直接失败（Python 的 Path.resolve 默认不要求存在，所以没这问题）。
+/// 而且 Windows 上 canonicalize 会产生 \\?\ 前缀，和普通 join 路径的前缀比较
+/// 会对不上。做法：两边都词法归一化后比前缀。
+/// safe_name 已剥掉所有目录段，join 理论上逃不出去，这里是双保险。
+pub fn resolve_inside(dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
+    let dir_norm = normalize(dir);
+    let target_norm = normalize(&dir.join(name));
+    if target_norm.starts_with(&dir_norm) && target_norm != dir_norm {
+        Ok(target_norm)
+    } else {
+        Err("非法的文件名".to_string())
+    }
+}
+
+/// 重名不覆盖，自动加 (1) (2) 后缀。
+pub fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let target = dir.join(name);
+    if !target.exists() {
+        return target;
+    }
+    // 没有扩展名时后缀跟在最后一个点前；无点则整体当 stem
+    let (stem, suffix) = match name.rfind('.') {
+        Some(pos) if pos > 0 => (&name[..pos], &name[pos..]),
+        _ => (name, ""),
+    };
+    let mut index = 1u32;
+    loop {
+        let candidate = format!("{}({}){}", stem, index, suffix);
+        if !dir.join(&candidate).exists() {
+            return dir.join(candidate);
+        }
+        index += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_traversal() {
+        assert_eq!(safe_name("../../Windows/System32/xxx.exe"), "xxx.exe");
+        assert_eq!(safe_name("a\\b\\c.txt"), "c.txt");
+    }
+
+    #[test]
+    fn replaces_bad_chars() {
+        assert_eq!(safe_name("a<b>c?.txt"), "a_b_c_.txt");
+    }
+
+    #[test]
+    fn reserved_names() {
+        assert_eq!(safe_name("CON"), "_CON");
+        assert_eq!(safe_name("nul.txt"), "_nul.txt");
+    }
+
+    #[test]
+    fn trims_trailing_dots_and_spaces() {
+        assert_eq!(safe_name("report.txt "), "report.txt");
+        assert_eq!(safe_name("weird."), "weird");
+    }
+
+    #[test]
+    fn empty_name() {
+        assert_eq!(safe_name("   "), "未命名文件");
+    }
+
+    #[test]
+    fn length_cap() {
+        let long = "x".repeat(500);
+        assert_eq!(safe_name(&long).chars().count(), 120);
+    }
+
+    #[test]
+    fn nfc_normalization() {
+        // Mac/iPhone 发来的文件名常是 NFD 形式（é 拆成 e + 组合重音），
+        // 不归一化的话同一文件会存成两个不同的名字（"文档" 同理）。
+        let nfd: String = "文档测试é.txt".nfd().collect();
+        let nfc = "文档测试é.txt";
+        assert_ne!(nfd, nfc, "测试输入本身得是 NFD 才有意义");
+        assert_eq!(safe_name(&nfd), nfc);
+    }
+}

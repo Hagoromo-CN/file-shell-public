@@ -1,0 +1,27 @@
+[package]
+name = "file-shell"
+version = "0.2.0"
+edition = "2021"
+description = "File Shell 传输引擎（Rust 重写版，替代原 Python/FastAPI 后端）"
+
+# 为什么选 axum：tokio 生态里最主流的 Web 框架，文档全、社区大，
+# 而且 multipart 解析（分块上传必需）开箱即用。
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# NFC 归一化：修 iOS/Mac 中文文件名乱码（与 Python 版 safe_name 同款防护）
+unicode-normalization = "0.1"
+# 静态资源/content-type 探测（对应 Python 的 mimetypes 模块）
+mime_guess = "2"
+# 跨平台取主机名（对应 Python 的 socket.gethostname()）
+hostname = "0.4"
+# multer 的 Field 是 Stream，需要 StreamExt 驱动
+futures-util = "0.3"
+# channel 流的 ReceiverStream（下载流式读取用）
+tokio-stream = "0.1"
+
+[profile.release]
+# 保留调试符号，出问题时 cargo run --release 也能打栈
+debug = true

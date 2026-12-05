@@ -1,0 +1,664 @@
+/*
+  app.js — 前端全部交互逻辑
+
+  一个重要选择：上传用 XMLHttpRequest 而不是更现代的 fetch。
+  原因是 fetch 目前在浏览器里【拿不到上传进度】——它不支持监听请求体的发送进度。
+  而 XHR 有 upload.onprogress 事件，能实时告诉用户传到百分之几了。
+  这是"新技术不一定处处更好"的典型案例。
+*/
+
+'use strict';
+
+// ---------------------------------------------------------------- 状态
+
+/** 待发送的文件数组。用数组而不是直接读 input.files，
+ *  因为 input.files 是只读的 FileList，没法删除其中某一项。 */
+let pending = [];
+
+// 缓存 DOM 元素，避免每次都去查（querySelector 是有开销的）
+const $ = (id) => document.getElementById(id);
+
+const dom = {
+  hostLabel:   $('hostLabel'),
+  addressList: $('addressList'),
+  dirLabel:    $('dirLabel'),
+  dropzone:    $('dropzone'),
+  fileInput:   $('fileInput'),
+  dropHint:    $('dropHint'),
+  queue:       $('queue'),
+  sendBtn:     $('sendBtn'),
+  clearBtn:    $('clearBtn'),
+  refreshBtn:  $('refreshBtn'),
+  progressWrap:$('progressWrap'),
+  progressFill:$('progressFill'),
+  progressText:$('progressText'),
+  statusText:  $('statusText'),
+  fileList:    $('fileList'),
+  fileCount:   $('fileCount'),
+  qrBlock:     $('qrBlock'),
+  qrCanvas:    $('qrCanvas'),
+  qrToggle:    $('qrToggle'),
+  qrClose:     $('qrClose'),
+};
+
+// ---------------------------------------------------------------- 小工具
+
+/** 字节数转人类可读。和后端 human_size 保持一致的口径。 */
+function humanSize(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let size = Number(bytes) || 0;
+  let i = 0;
+  while (size >= 1024 && i < units.length - 1) {
+    size /= 1024;
+    i++;
+  }
+  return i === 0 ? `${size} ${units[i]}` : `${size.toFixed(1)} ${units[i]}`;
+}
+
+/** 转速率，例如 "3.2 MB/s" */
+function humanSpeed(bytesPerSec) {
+  return `${humanSize(bytesPerSec)}/s`;
+}
+
+/** 根据扩展名挑一个图标，让列表更好扫读。 */
+function iconOf(name) {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'svg'].includes(ext)) return '🖼️';
+  if (['mp4', 'mov', 'avi', 'mkv', 'webm', 'flv'].includes(ext)) return '🎬';
+  if (['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg'].includes(ext)) return '🎵';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].includes(ext)) return '🗜️';
+  if (['pdf'].includes(ext)) return '📕';
+  if (['doc', 'docx', 'txt', 'md', 'rtf', 'pages'].includes(ext)) return '📄';
+  if (['xls', 'xlsx', 'csv', 'numbers'].includes(ext)) return '📊';
+  if (['ppt', 'pptx', 'key'].includes(ext)) return '📽️';
+  if (['apk'].includes(ext)) return '🤖';
+  if (['exe', 'msi', 'dmg', 'pkg', 'appimage', 'deb'].includes(ext)) return '⚙️';
+  return '📦';
+}
+
+/** 时间戳转"刚刚 / 5分钟前 / 10-31 14:20"这种相对时间。 */
+function timeAgo(ts) {
+  const diff = Date.now() / 1000 - ts;
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  const d = new Date(ts * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function setStatus(text, kind = '') {
+  dom.statusText.textContent = text;
+  dom.statusText.className = `status ${kind}`.trim();
+}
+
+// ---------------------------------------------------------------- 本机信息
+
+async function loadInfo() {
+  try {
+    const res = await fetch('/api/info');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const info = await res.json();
+
+    dom.hostLabel.textContent = `本机：${info.hostname} · 端口 ${info.port}`;
+    dom.dirLabel.textContent = `收到的文件保存在：${info.download_dir}`;
+
+    if (!info.urls.length) {
+      dom.addressList.innerHTML =
+        '<div class="empty">没检测到局域网地址。请确认热点已开启，且本机已连上该热点。</div>';
+      dom.qrToggle.hidden = true;   // 没有地址就没有可扫的码
+      return;
+    }
+
+    // 全部地址都列出来。热点环境下第一个不一定是对的
+    //（比如电脑同时插着网线和开着热点），所以让用户自己挑。
+    dom.addressList.innerHTML = '';
+    info.urls.forEach((url, index) => {
+      const row = document.createElement('div');
+      row.className = 'addr-row' + (index === 0 ? ' primary' : '');
+
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = index === 0 ? '优先' : `备选${index}`;
+
+      const link = document.createElement('span');
+      link.className = 'addr-url';
+      link.textContent = url;
+      link.title = '点击全选，长按复制';
+
+      const copy = document.createElement('button');
+      copy.className = 'btn ghost small';
+      copy.textContent = '复制';
+      copy.addEventListener('click', (event) => {
+        event.stopPropagation();   // 别让点击复制按钮时也触发"切换二维码"
+        copyText(url, copy);
+      });
+
+      // 点击整行：把二维码切换成这个地址（手机扫码前先确认扫的是对的地址）
+      row.addEventListener('click', () => {
+        dom.addressList.querySelectorAll('.addr-row').forEach((r) => r.classList.remove('primary'));
+        row.classList.add('primary');
+        renderQR(url);
+      });
+
+      row.append(tag, link, copy);
+      dom.addressList.appendChild(row);
+    });
+
+    // 默认显示第一个地址的二维码
+    if (info.urls.length) renderQR(info.urls[0]);
+  } catch (err) {
+    dom.hostLabel.textContent = '无法连接到本机服务';
+    dom.addressList.innerHTML = `<div class="empty">获取信息失败：${err.message}</div>`;
+    dom.qrToggle.hidden = true;   // 拿不到地址就没必要显示二维码开关
+  }
+}
+
+// ---------------------------------------------------------------- 二维码
+
+/**
+ * 把文本编码成二维码并画到 canvas 上。
+ *
+ * 为什么用 canvas 而不是 <img>：矩阵是 0/1 二维数组，canvas 逐格 fillRect
+ * 最直接，还能在高 DPI 屏上按设备像素比放大，画出来不发虚。
+ *
+ * 为什么必须留 4 模块宽的"静区"（白边）：扫码枪靠静区里的白来定位二维码的
+ * 边界，码贴到边上的话经常扫不出来。
+ */
+function renderQR(text) {
+  try {
+    const matrix = QRCode.encodeText(text);
+    const quiet = 4;                       // 静区宽度（模块数）
+    const total = matrix.length + quiet * 2;
+
+    const canvas = dom.qrCanvas;
+    const dpr = window.devicePixelRatio || 1;
+    const cssSize = 200;
+    canvas.width = cssSize * dpr;
+    canvas.height = cssSize * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    const cell = cssSize / total;          // 每个模块的像素边长
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cssSize, cssSize);  // 先铺白底（静区）
+    ctx.fillStyle = '#000000';
+
+    for (let y = 0; y < matrix.length; y++) {
+      for (let x = 0; x < matrix.length; x++) {
+        if (matrix[y][x]) {
+          ctx.fillRect((x + quiet) * cell, (y + quiet) * cell, cell, cell);
+        }
+      }
+    }
+  } catch (err) {
+    // 地址超长（超过版本 10 容量）时画不出码，至少给用户一句人话
+    const ctx = dom.qrCanvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 200, 200);
+    ctx.fillStyle = '#f0616d';
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('此地址太长，无法生成二维码', 100, 95);
+    ctx.fillText('请直接复制地址给对端设备', 100, 115);
+  }
+}
+
+/**
+ * 复制文本。navigator.clipboard 只在 HTTPS 或 localhost 下可用，
+ * 而热点场景是 http://192.168.x.x —— 属于"非安全上下文"，会直接失败。
+ * 所以必须准备 document.execCommand 这个老办法兜底。
+ */
+async function copyText(text, btn) {
+  const original = btn.textContent;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (!ok) throw new Error('execCommand 也失败了');
+    }
+    btn.textContent = '已复制';
+  } catch {
+    // 两条路都失败时，退化成"提示用户手动选"
+    btn.textContent = '请手动复制';
+  }
+  setTimeout(() => { btn.textContent = original; }, 1600);
+}
+
+// ---------------------------------------------------------------- 文件队列
+
+function addFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+
+  // 按"文件名 + 大小"去重，防止用户误操作重复添加同一个文件
+  for (const file of files) {
+    const dup = pending.some((p) => p.name === file.name && p.size === file.size);
+    if (!dup) pending.push(file);
+  }
+
+  renderQueue();
+  // 清空 input 的 value，否则再次选择同一个文件不会触发 change 事件
+  dom.fileInput.value = '';
+}
+
+function renderQueue() {
+  dom.queue.innerHTML = '';
+
+  pending.forEach((file, index) => {
+    const item = document.createElement('div');
+    item.className = 'queue-item';
+
+    const icon = document.createElement('span');
+    icon.textContent = iconOf(file.name);
+
+    const name = document.createElement('span');
+    name.className = 'q-name';
+    name.textContent = file.name;
+    name.title = file.name;
+
+    const size = document.createElement('span');
+    size.className = 'q-size';
+    size.textContent = humanSize(file.size);
+
+    const remove = document.createElement('button');
+    remove.className = 'q-remove';
+    remove.textContent = '✕';
+    remove.title = '移除';
+    remove.addEventListener('click', () => {
+      pending.splice(index, 1);
+      renderQueue();
+    });
+
+    item.append(icon, name, size, remove);
+    dom.queue.appendChild(item);
+  });
+
+  const has = pending.length > 0;
+  dom.sendBtn.disabled = !has;
+  dom.clearBtn.disabled = !has;
+  dom.sendBtn.textContent = has ? `发送 ${pending.length} 个文件` : '发送';
+}
+
+// ---------------------------------------------------------------- 上传
+
+// 大文件分块阈值与分片大小。
+// 为什么定 8MB：热点 Wi-Fi 传小文件本来就秒完，走分块只会多好几趟请求；
+// 只有大文件才值得为"断了能续"付出分块的复杂度。
+const CHUNK_THRESHOLD = 8 * 1024 * 1024;
+const CHUNK_SIZE = 2 * 1024 * 1024;
+
+/** 生成会话 id（两台设备同时传同名文件也不会互相踩）。 */
+function newSessionId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  // 老浏览器兜底：手工拼一个足够随机的十六进制串
+  return 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'.replace(/x/g, () =>
+    Math.floor(Math.random() * 16).toString(16));
+}
+
+/** localStorage 键：按"文件名+大小"记住会话，页面刷新后能续传。 */
+function sessionKey(file) {
+  return `fs_chunk_${file.name}_${file.size}`;
+}
+
+/**
+ * 单发上传（小文件快路径）：一次 XHR 传完。
+ * 保留 upload.onprogress 是因为 fetch 拿不到上传进度。
+ */
+function sendSingle(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append('files', file, file.name);
+
+    const xhr = new XMLHttpRequest();
+    xhr.timeout = 0;   // 热点传大文件很慢，不设超时，交给 error 事件处理断连
+    xhr.open('POST', '/api/upload');
+
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) onProgress(event.loaded);
+    });
+
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));
+      else reject(new Error(`HTTP ${xhr.status}`));
+    });
+    xhr.addEventListener('error', () => reject(new Error('网络错误：连接中断')));
+    xhr.addEventListener('abort', () => reject(new Error('已取消')));
+    xhr.send(form);
+  });
+}
+
+/**
+ * 分块上传（大文件慢路径，支持断点续传）。
+ *
+ * 流程：
+ *   1. 向 /api/upload/status 问一次"哪些分片服务端已经有了"
+ *      —— 重试、页面刷新后重新加入传输，都靠这一步跳过已有分片
+ *   2. 缺的分片逐个上传（XHR，单片失败重试 3 次）
+ *   3. 全到齐后调 /api/upload/commit 拼接
+ *
+ * onProgress(deltaBytes)：当前文件已上传的字节数，用于算整体百分比。
+ */
+async function sendChunked(file, onProgress) {
+  // 会话：localStorage 里可能留着上次没传完的（页面刷新/断线重连）
+  let session = null;
+  try { session = localStorage.getItem(sessionKey(file)); } catch { /* 隐私模式可能禁用 */ }
+
+  let received = [];
+  if (session) {
+    try {
+      const res = await fetch(`/api/upload/status?session=${encodeURIComponent(session)}`);
+      if (res.ok) {
+        const st = await res.json();
+        received = st.received;
+      }
+    } catch { /* 服务端重启导致会话丢失，就当全新开始 */ }
+  }
+  if (!session || received === null) {
+    session = newSessionId();
+    try { localStorage.setItem(sessionKey(file), session); } catch { /* 忽略 */ }
+  }
+
+  const total = Math.ceil(file.size / CHUNK_SIZE);
+
+  for (let index = 0; index < total; index++) {
+    if (received.includes(index)) continue;   // 服务端已有，跳过 —— 这就是续传
+
+    const blob = file.slice(index * CHUNK_SIZE, Math.min((index + 1) * CHUNK_SIZE, file.size));
+    const form = new FormData();
+    form.append('session', session);
+    form.append('filename', file.name);
+    form.append('size', String(file.size));
+    form.append('index', String(index));
+    form.append('total', String(total));
+    form.append('chunk', blob, `${file.name}.part${index}`);
+
+    // 单片重试 3 次：热点信号抖动是常态，一片失败不代表整文件失败
+    let uploaded = false;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 3 && !uploaded; attempt++) {
+      try {
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.timeout = 0;
+          xhr.open('POST', '/api/upload/chunk');
+          xhr.upload.addEventListener('progress', (event) => {
+            if (event.lengthComputable) {
+              // 已上传字节 = 前面整片 + 本片进度
+              onProgress(index * CHUNK_SIZE + event.loaded);
+            }
+          });
+          xhr.addEventListener('load', () => {
+            if (xhr.status >= 200 && xhr.status < 300) resolve();
+            else reject(new Error(`HTTP ${xhr.status}`));
+          });
+          xhr.addEventListener('error', () => reject(new Error('网络错误')));
+          xhr.addEventListener('timeout', () => reject(new Error('超时')));
+          xhr.send(form);
+        });
+        uploaded = true;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 3) await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
+    if (!uploaded) throw new Error(`分片 ${index} 上传失败：${lastErr.message}`);
+  }
+
+  // 全部分片到齐，交给服务端拼接
+  const form = new FormData();
+  form.append('session', session);
+  form.append('filename', file.name);
+  form.append('size', String(file.size));
+  form.append('total', String(total));
+  const res = await fetch('/api/upload/commit', { method: 'POST', body: form });
+  if (!res.ok) {
+    throw new Error(`拼接失败：${extractDetail(await res.text())}`);
+  }
+  const data = await res.json();
+
+  // 传完了，清掉会话记录（下次同名新文件是全新传输）
+  try { localStorage.removeItem(sessionKey(file)); } catch { /* 忽略 */ }
+  return data;
+}
+
+async function sendFiles() {
+  if (!pending.length) return;
+
+  const files = pending.slice();          // 拷一份，避免传输中用户又改了队列
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  pending = [];
+  renderQueue();
+
+  dom.sendBtn.disabled = true;
+  dom.clearBtn.disabled = true;
+  dom.progressWrap.hidden = false;
+  setProgress(0, '');
+  setStatus(`正在发送 ${files.length} 个文件（共 ${humanSize(totalBytes)}）…`);
+
+  const startedAt = Date.now();
+  let doneBytes = 0;
+  const failed = [];
+
+  for (const file of files) {
+    try {
+      if (file.size >= CHUNK_THRESHOLD) {
+        setStatus(`正在分块上传 ${file.name}（大文件，支持断点续传）…`);
+        await sendChunked(file, (delta) => {
+          const ratio = (doneBytes + delta) / totalBytes;
+          const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.2);
+          setProgress(ratio, `${humanSpeed(delta / elapsed)}`);
+        });
+      } else {
+        setStatus(`正在发送 ${file.name}…`);
+        await sendSingle(file, (delta) => {
+          const ratio = (doneBytes + delta) / totalBytes;
+          const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.2);
+          setProgress(ratio, `${humanSpeed(delta / elapsed)}`);
+        });
+      }
+      doneBytes += file.size;
+    } catch (err) {
+      // 单个失败不拖垮整批：记下来，最后统一告诉用户
+      failed.push({ file, message: err.message });
+    }
+  }
+
+  if (failed.length) {
+    setStatus(`❌ ${failed.length} 个文件发送失败：${failed.map((f) => f.file.name).join('、')}`
+      + `（${failed[0].message}）`, 'err');
+    // 失败的放回队列，用户可以直接再点发送（已传的分片不会白传）
+    failed.forEach((f) => pending.push(f.file));
+    renderQueue();
+    dom.sendBtn.disabled = false;
+    dom.clearBtn.disabled = false;
+  } else {
+    setProgress(1, '完成');
+    setStatus(`✅ 已发送 ${files.length} 个文件`, 'ok');
+  }
+
+  loadFiles();                        // 刷新下方列表，让用户看到刚落地的文件
+  setTimeout(() => { dom.progressWrap.hidden = true; }, 2500);
+}
+
+/** 后端报错时把 detail 字段取出来给用户看，比一串 HTML 友好。 */
+function extractDetail(text) {
+  try {
+    const data = JSON.parse(text);
+    if (data && data.detail) return String(data.detail);
+  } catch { /* 不是 JSON 就返回通用提示 */ }
+  return '服务器返回了异常';
+}
+
+function setProgress(ratio, extra) {
+  const percent = Math.max(0, Math.min(1, ratio)) * 100;
+  dom.progressFill.style.width = `${percent}%`;
+  dom.progressText.textContent = extra ? `${percent.toFixed(0)}% · ${extra}` : `${percent.toFixed(0)}%`;
+}
+
+// ---------------------------------------------------------------- 已收到文件列表
+
+async function loadFiles() {
+  try {
+    const res = await fetch('/api/files');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    dom.fileCount.textContent = String(data.count);
+
+    if (!data.files.length) {
+      dom.fileList.innerHTML = '<div class="empty">还没有文件</div>';
+      return;
+    }
+
+    dom.fileList.innerHTML = '';
+    data.files.forEach((file) => {
+      const row = document.createElement('div');
+      row.className = 'file-row';
+
+      const icon = document.createElement('span');
+      icon.className = 'f-icon';
+      icon.textContent = iconOf(file.name);
+
+      const body = document.createElement('div');
+      body.className = 'f-body';
+
+      const name = document.createElement('div');
+      name.className = 'f-name';
+      name.textContent = file.name;
+      name.title = file.name;
+
+      const meta = document.createElement('div');
+      meta.className = 'f-meta';
+      meta.textContent = `${file.size_text} · ${timeAgo(file.mtime)}`;
+
+      body.append(name, meta);
+
+      // 用普通 <a download> 而不是 fetch，浏览器才会弹出"保存文件"，
+      // 手机端才能把文件存进相册/文件 App。
+      const link = document.createElement('a');
+      link.className = 'btn ghost small';
+      link.textContent = '下载';
+      link.href = `/download/${encodeURIComponent(file.name)}`;
+      link.setAttribute('download', file.name);
+
+      row.append(icon, body, link);
+      dom.fileList.appendChild(row);
+    });
+  } catch (err) {
+    dom.fileList.innerHTML = `<div class="empty">加载失败：${err.message}</div>`;
+  }
+}
+
+// ---------------------------------------------------------------- 拖拽
+
+function bindDragDrop() {
+  let depth = 0;   // 计数器：dragenter/dragleave 会在子元素间反复触发，靠它判断真正离开
+
+  const isFileDrag = (event) =>
+    Array.from(event.dataTransfer?.types || []).includes('Files');
+
+  dom.dropzone.addEventListener('dragenter', (event) => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    depth++;
+    dom.dropzone.classList.add('hover');
+    dom.dropHint.hidden = false;
+  });
+
+  dom.dropzone.addEventListener('dragover', (event) => {
+    if (!isFileDrag(event)) return;
+    // 必须 preventDefault，否则浏览器不会把这里当成合法的放置目标
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  });
+
+  dom.dropzone.addEventListener('dragleave', (event) => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) {
+      dom.dropzone.classList.remove('hover');
+      dom.dropHint.hidden = true;
+    }
+  });
+
+  dom.dropzone.addEventListener('drop', (event) => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();          // 关键：阻止浏览器直接打开这个文件
+    depth = 0;
+    dom.dropzone.classList.remove('hover');
+    dom.dropHint.hidden = true;
+    addFiles(event.dataTransfer.files);
+  });
+
+  // 拖到页面其它地方松手时，浏览器会直接导航到那个文件（等于打开它），
+  // 这里全局拦一下，避免用户误操作后页面被替换掉。
+  ['dragover', 'drop'].forEach((type) => {
+    window.addEventListener(type, (event) => {
+      if (event.target === dom.dropzone || dom.dropzone.contains(event.target)) return;
+      event.preventDefault();
+    });
+  });
+
+  // 手机 Safari 不支持拖拽，但不影响点击选择，所以这里不用做特殊处理
+}
+
+// ---------------------------------------------------------------- 事件绑定
+
+function bindEvents() {
+  dom.fileInput.addEventListener('change', (event) => addFiles(event.target.files));
+  dom.sendBtn.addEventListener('click', sendFiles);
+  dom.refreshBtn.addEventListener('click', loadFiles);
+
+  // 二维码展开/收起：展开后隐藏开关（避免两个按钮抢同一块区域）
+  dom.qrToggle.addEventListener('click', () => {
+    dom.qrBlock.hidden = false;
+    dom.qrToggle.hidden = true;
+  });
+  dom.qrClose.addEventListener('click', () => {
+    dom.qrBlock.hidden = true;
+    dom.qrToggle.hidden = false;
+  });
+
+  dom.clearBtn.addEventListener('click', () => {
+    pending = [];
+    renderQueue();
+    setStatus('');
+  });
+
+  // Ctrl/Cmd + Enter 快捷发送
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      if (!dom.sendBtn.disabled) sendFiles();
+    }
+  });
+
+  // 页面从后台切回来时刷新列表——对方刚传完文件，
+  // 用户切回这个标签页就该看到新文件，而不是旧数据。
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') loadFiles();
+  });
+
+  bindDragDrop();
+}
+
+// ---------------------------------------------------------------- 启动
+
+bindEvents();
+renderQueue();
+loadInfo();
+loadFiles();
+
+// 每 8 秒轮询一次文件列表。
+// 更优雅的做法是 WebSocket 推送，但 MVP 阶段轮询足够，
+// 而且代码量少一个数量级，出问题时也好排查。
+setInterval(loadFiles, 8000);

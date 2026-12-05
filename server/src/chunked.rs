@@ -1,0 +1,437 @@
+//! chunked.rs — 分片上传（大文件断点续传通道）
+//!
+//! 与 Python 版逐接口对齐：
+//!   POST /api/upload/chunk   收一个分片，原样落盘到 .uploads/<session>/pNNNN.part
+//!   GET  /api/upload/status  查已收到哪些分片（续传依据）
+//!   POST /api/upload/commit  全到齐后校验并流式拼接
+//!
+//! 为什么分块存而不是直接写目标文件的对应偏移？
+//!   直接 seek+write 也能做，但"文件存在但没传完"和"传完了"无法区分，
+//!   崩溃/断电后没法判断能不能续。分片独立落盘后：
+//!     - 续传 = 列出已存在的 pNNNN，缺哪个补哪个，一目了然
+//!     - 每个分片写入原子，不会出现半截数据
+//!     - commit 时才拼接，downloads 里永远只有完整文件
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use axum::{
+    extract::{Multipart, Query, State},
+    http::StatusCode,
+    response::Response,
+    Json,
+};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+
+use crate::filenames::{safe_name, unique_path};
+use crate::{api_error, AppState, CHUNK, CHUNK_SIZE};
+
+/// 分片落盘根目录：项目下 .uploads
+fn uploads_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".uploads")
+}
+
+/// session 只允许 UUID 风格字符（十六进制 + 连字符），防止拿它做路径穿越。
+/// 浏览器 crypto.randomUUID() 生成的形如 '3f8a...-....'，长度 36。
+fn session_dir(session: &str) -> Result<PathBuf, Response> {
+    if session.is_empty() || session.len() > 64
+        || !session.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        return Err(api_error(StatusCode::BAD_REQUEST, "非法的会话标识"));
+    }
+    Ok(uploads_dir().join(session))
+}
+
+#[derive(Serialize, Deserialize)]
+struct Meta {
+    filename: String,
+    size: u64,
+    total: u32,
+}
+
+// ---------------------------------------------------------------- 收分片
+
+/// 接收一个分片。
+///
+/// 客户端按 CHUNK_SIZE 切好块，每个分片带元数据一起发过来。
+/// 服务端只负责把分片原样落盘，不做任何拼接 —— 中途任何时刻崩溃都不脏数据。
+pub async fn upload_chunk(
+    State(_state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<Json<serde_json::Value>, Response> {
+    // 先收集文本字段（session/filename/size/index/total），chunk 字段单独流式落盘
+    let mut session: Option<String> = None;
+    let mut filename: Option<String> = None;
+    let mut size: Option<u64> = None;
+    let mut index: Option<u32> = None;
+    let mut total: Option<u32> = None;
+
+    loop {
+        let mut field = match multipart.next_field().await.map_err(|e| {
+            api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}"))
+        })? {
+            Some(f) => f,
+            None => break,
+        };
+        let name = field.name().unwrap_or_default().to_string();
+        match name.as_str() {
+            "session" => session = Some(field.text().await.map_err(|e| {
+                api_error(StatusCode::BAD_REQUEST, &format!("读取 session 失败：{e}"))
+            })?),
+            "filename" => filename = Some(field.text().await.map_err(|e| {
+                api_error(StatusCode::BAD_REQUEST, &format!("读取 filename 失败：{e}"))
+            })?),
+            "size" => {
+                let t = field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 size 失败：{e}"))
+                })?;
+                size = Some(
+                    t.trim()
+                        .parse::<u64>()
+                        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "size 不合法"))?,
+                );
+            }
+            "index" => {
+                let t = field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 index 失败：{e}"))
+                })?;
+                index = Some(
+                    t.trim()
+                        .parse::<u32>()
+                        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "index 不合法"))?,
+                );
+            }
+            "total" => {
+                let t = field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 total 失败：{e}"))
+                })?;
+                total = Some(
+                    t.trim()
+                        .parse::<u32>()
+                        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "total 不合法"))?,
+                );
+            }
+            "chunk" => {
+                let session = session.ok_or_else(|| {
+                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 session")
+                })?;
+                let filename = filename.ok_or_else(|| {
+                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 filename")
+                })?;
+                let size = size.ok_or_else(|| {
+                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 size")
+                })?;
+                let index = index.ok_or_else(|| {
+                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 index")
+                })?;
+                let total = total.ok_or_else(|| {
+                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 total")
+                })?;
+                return save_part(&session, &filename, size, index, total, field).await;
+            }
+            _ => {
+                // 未知字段：读掉并忽略（浏览器可能附加别的表单字段）
+                let _ = field.text().await;
+            }
+        }
+    }
+    Err(api_error(StatusCode::BAD_REQUEST, "缺少 chunk 字段"))
+}
+
+/// 把一个分片字段落盘（元数据已解析好）。
+async fn save_part(
+    session: &str,
+    filename: &str,
+    size: u64,
+    index: u32,
+    total: u32,
+    mut field: axum::extract::multipart::Field<'_>,
+) -> Result<Json<serde_json::Value>, Response> {
+    if size == 0 || total == 0 || index >= total {
+        return Err(api_error(StatusCode::BAD_REQUEST, "分片参数不合法"));
+    }
+    // 期望的分片大小：除了最后一片，其余都是 CHUNK_SIZE
+    let expected = std::cmp::min(
+        CHUNK_SIZE as u64,
+        size.saturating_sub(index as u64 * CHUNK_SIZE as u64),
+    );
+
+    let sdir = session_dir(session)?;
+    std::fs::create_dir_all(&sdir)
+        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建会话目录失败：{e}")))?;
+
+    // 会话元数据写进 meta.json，断点续传时客户端靠 status 接口就能知道还缺哪些片
+    let meta_path = sdir.join("meta.json");
+    if !meta_path.exists() {
+        let meta = Meta { filename: filename.to_string(), size, total };
+        std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap())
+            .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写元数据失败：{e}")))?;
+    }
+
+    let part = sdir.join(format!("p{:04}.part", index));
+
+    // 流式落盘：先收进缓冲再写（分片本身 ≤2MB，内存占用有上界）
+    let mut buf = Vec::with_capacity(expected as usize);
+    while let Some(chunk) = field.next().await {
+        let chunk = chunk
+            .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读取分片失败：{e}")))?;
+        buf.extend_from_slice(&chunk);
+    }
+    if buf.len() as u64 != expected {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            &format!("分片 {} 大小不符：期望 {} 字节，实际 {} 字节", index, expected, buf.len()),
+        ));
+    }
+    std::fs::write(&part, &buf)
+        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写分片失败：{e}")))?;
+    Ok(Json(serde_json::json!({ "ok": true, "index": index })))
+}
+
+// ---------------------------------------------------------------- 查状态
+
+#[derive(Deserialize)]
+pub struct StatusQuery {
+    session: String,
+}
+
+#[derive(Serialize)]
+pub struct StatusResp {
+    session: String,
+    filename: String,
+    size: u64,
+    total: u32,
+    received: Vec<u32>,
+    complete: bool,
+}
+
+/// 查询会话进度：已收到哪些分片。
+pub async fn upload_status(
+    State(_state): State<AppState>,
+    Query(q): Query<StatusQuery>,
+) -> Result<Json<StatusResp>, Response> {
+    let sdir = session_dir(&q.session)?;
+    if !sdir.is_dir() {
+        return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
+    }
+    let meta: Meta = serde_json::from_slice(&std::fs::read(sdir.join("meta.json")).map_err(|_| {
+        api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏")
+    })?)
+    .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?;
+
+    // 已收到的分片（p0000/p0001…），排序输出
+    let mut received = BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(&sdir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(num_str) = name.strip_prefix('p').and_then(|s| s.strip_suffix(".part")) {
+                if let Ok(num) = num_str.parse::<u32>() {
+                    received.insert(num);
+                }
+            }
+        }
+    }
+
+    let complete = received.len() as u32 == meta.total
+        && (0..meta.total).all(|i| sdir.join(format!("p{i:04}.part")).is_file());
+    Ok(Json(StatusResp {
+        session: q.session,
+        filename: meta.filename,
+        size: meta.size,
+        total: meta.total,
+        received: received.into_iter().collect(),
+        complete,
+    }))
+}
+
+// ---------------------------------------------------------------- 拼接
+
+#[derive(Serialize)]
+pub struct CommitResp {
+    ok: bool,
+    name: String,
+    size_text: String,
+}
+
+/// commit 走 multipart 表单（字段都是文本，没有文件附件）。
+pub async fn upload_commit(
+    State(state): State<AppState>,
+    multipart: Multipart,
+) -> Result<Json<CommitResp>, Response> {
+    let form = parse_commit_form(multipart).await?;
+    let CommitForm { session, filename, size, total } = form;
+
+    let sdir = session_dir(&session)?;
+    if !sdir.is_dir() {
+        return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
+    }
+    let meta: Meta = serde_json::from_slice(&std::fs::read(sdir.join("meta.json")).map_err(|_| {
+        api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏")
+    })?)
+    .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?;
+    if meta.size != size || meta.total != total {
+        return Err(api_error(StatusCode::BAD_REQUEST, "会话元数据与提交参数不一致"));
+    }
+
+    // 校验：分片数量、每片大小都要和 meta 对得上
+    for i in 0..total {
+        let part = sdir.join(format!("p{i:04}.part"));
+        let expected = std::cmp::min(CHUNK_SIZE as u64, size.saturating_sub(i as u64 * CHUNK_SIZE as u64));
+        let Ok(meta_part) = std::fs::metadata(&part) else {
+            return Err(api_error(StatusCode::BAD_REQUEST, &format!("分片 {} 缺失", i)));
+        };
+        if meta_part.len() != expected {
+            return Err(api_error(StatusCode::BAD_REQUEST, &format!("分片 {} 大小不符", i)));
+        }
+    }
+
+    // 流式拼接：1MB 缓冲边读边写，4GB 的文件也只用 1MB 内存
+    let target = unique_path(&state.dir, &safe_name(&filename));
+    let mut out = std::fs::File::create(&target).map_err(|e| {
+        api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建目标文件失败：{e}"))
+    })?;
+    use std::io::{Read, Write};
+    let mut buf = vec![0u8; CHUNK];
+    for i in 0..total {
+        let mut part = std::fs::File::open(sdir.join(format!("p{i:04}.part"))).map_err(|e| {
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("打开分片 {} 失败：{e}", i))
+        })?;
+        loop {
+            let read = part.read(&mut buf).map_err(|e| {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读分片 {} 失败：{e}", i))
+            })?;
+            if read == 0 {
+                break;
+            }
+            out.write_all(&buf[..read]).map_err(|e| {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写目标文件失败：{e}"))
+            })?;
+        }
+    }
+    drop(out);
+
+    // 拼接完成，清掉会话目录（别让 .uploads 越攒越多）
+    let _ = std::fs::remove_dir_all(&sdir);
+
+    let saved_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    Ok(Json(CommitResp {
+        ok: true,
+        name: target.file_name().unwrap().to_string_lossy().into_owned(),
+        size_text: crate::api::human_size(saved_size),
+    }))
+}
+
+/// 从 multipart 表单里解析 commit 的四个文本字段。
+async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Response> {
+    let mut session = None;
+    let mut filename = None;
+    let mut size = None;
+    let mut total = None;
+    while let Some(field) = multipart.next_field().await.map_err(|e| {
+        api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}"))
+    })? {
+        let name = field.name().unwrap_or_default().to_string();
+        let text = field.text().await.map_err(|e| {
+            api_error(StatusCode::BAD_REQUEST, &format!("读取 {} 失败：{e}", name))
+        })?;
+        match name.as_str() {
+            "session" => session = Some(text),
+            "filename" => filename = Some(text),
+            "size" => {
+                size = Some(text.trim().parse::<u64>().map_err(|_| {
+                    api_error(StatusCode::BAD_REQUEST, "size 不合法")
+                })?);
+            }
+            "total" => {
+                total = Some(text.trim().parse::<u32>().map_err(|_| {
+                    api_error(StatusCode::BAD_REQUEST, "total 不合法")
+                })?);
+            }
+            _ => {}
+        }
+    }
+    Ok(CommitForm {
+        session: session.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 session"))?,
+        filename: filename.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 filename"))?,
+        size: size.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 size"))?,
+        total: total.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 total"))?,
+    })
+}
+
+#[derive(Deserialize)]
+struct CommitForm {
+    session: String,
+    filename: String,
+    size: u64,
+    total: u32,
+}
+
+// ---------------------------------------------------------------- 下载流
+
+/// 按块吐文件的指定区间（Range 下载用）。
+pub fn file_range_reader(
+    path: PathBuf,
+    start: u64,
+    end: u64,
+) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send + 'static {
+    async_stream_blocking_read(path, start, end)
+}
+
+/// 整文件按块流式读（完整下载用，不整体载入内存）。
+pub fn file_stream_reader(path: PathBuf) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send + 'static {
+    async_stream_blocking_read(path, 0, u64::MAX)
+}
+
+/// 统一的"阻塞式文件分块读取"流。
+///
+/// 为什么用 spawn_blocking：文件 IO 是阻塞操作，直接在 tokio 运行时里做
+/// 会占住 worker 线程。读取循环整体丢到阻塞线程池，每个 chunk 通过
+/// channel 传回 async 侧，内存占用 = 1MB 缓冲 × 4 个在途 chunk。
+fn async_stream_blocking_read(
+    path: PathBuf,
+    start: u64,
+    end: u64,
+) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send + 'static {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
+    tokio::task::spawn_blocking(move || {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = tx.blocking_send(Err(e));
+                return;
+            }
+        };
+        if let Err(e) = file.seek(SeekFrom::Start(start)) {
+            let _ = tx.blocking_send(Err(e));
+            return;
+        }
+        // 注意 end 可能是 u64::MAX（整文件流），end - start + 1 会溢出，
+        // 直接用 remaining 的饱和语义：end == MAX 时表示"读到文件尾"
+        let mut remaining = if end == u64::MAX {
+            usize::MAX
+        } else {
+            (end - start + 1) as usize
+        };
+        let mut buf = vec![0u8; CHUNK];
+        while remaining > 0 {
+            let to_read = std::cmp::min(buf.len(), remaining);
+            let read = match file.read(&mut buf[..to_read]) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(e));
+                    return;
+                }
+            };
+            remaining -= read;
+            let _ = tx.blocking_send(Ok(axum::body::Bytes::copy_from_slice(&buf[..read])));
+        }
+        drop(tx); // tx 关闭，stream 结束
+    });
+    tokio_stream::wrappers::ReceiverStream::new(rx)
+}
