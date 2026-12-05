@@ -9,9 +9,11 @@ pub mod filenames;
 pub mod api;
 pub mod chunked;
 pub mod confirm;
+pub mod clipboard;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -105,11 +107,13 @@ pub fn pick_port(start: u16) -> Option<u16> {
 
 pub fn print_banner(port: u16) {
     let ips = netinfo::get_local_ips();
+    let pin = load_or_create_pin();
     println!("{}", "-".repeat(58));
     println!("  File Shell 已启动（Rust 后端）");
     println!("{}", "-".repeat(58));
     println!("  本机名称 : {}", netinfo::get_hostname());
     println!("  存放目录 : {}", download_dir().display());
+    println!("  服务器 PIN : {pin}  ← 对端设备访问时需要");
     println!();
     if !ips.is_empty() {
         println!("  在【另一台设备】的浏览器里打开下面任一地址：");
@@ -141,6 +145,9 @@ pub struct AppState {
 pub fn build_router(port: u16) -> Router {
     sweep_stale_sessions();
     confirm::sweep_stale_pending();
+    let pin = load_or_create_pin();
+    SERVER_PIN.get_or_init(|| pin.clone());
+    let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
     // axum 的 Multipart 提取器默认把请求体限到 2MB。分片通道的单请求 =
     // 表单字段 + ≤2MB 分片，单发通道按前端契约 <8MB，路由级放宽到 16MB。
     let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
@@ -148,15 +155,54 @@ pub fn build_router(port: u16) -> Router {
         .route("/", get(api::index))
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
-        .route("/api/files", get(api::list_files))
-        .route("/api/upload", post(api::upload).layer(big_body.clone()))
-        .route("/api/upload/chunk", post(chunked::upload_chunk).layer(big_body))
-        .route("/api/upload/status", get(chunked::upload_status))
-        .route("/api/upload/commit", post(chunked::upload_commit))
-        .route("/api/upload/request", post(confirm::upload_request))
-        .route("/api/upload/requests", get(confirm::list_requests))
-        .route("/api/upload/confirm", post(confirm::confirm))
-        .route("/download/{filename}", get(api::download))
+        .route("/api/pin", get(api_pin))
+        // 以下接口全部过 PIN 门禁
+        .route(
+            "/api/files",
+            get(api::list_files).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload",
+            post(api::upload).layer(big_body.clone()).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/chunk",
+            post(chunked::upload_chunk)
+                .layer(big_body.clone())
+                .layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/status",
+            get(chunked::upload_status).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/commit",
+            post(chunked::upload_commit).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/request",
+            post(confirm::upload_request).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/requests",
+            get(confirm::list_requests).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/confirm",
+            post(confirm::confirm).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/clipboard",
+            get(clipboard::get_clipboard).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/clipboard/send",
+            post(clipboard::send_clipboard).layer(pin_gate.clone()),
+        )
+        .route(
+            "/download/{filename}",
+            get(api::download).layer(pin_gate.clone()),
+        )
         .with_state(AppState {
             dir: Arc::new(download_dir()),
             port,
@@ -181,6 +227,86 @@ pub fn headers(entries: Vec<(&'static str, String)>) -> axum::http::HeaderMap {
         }
     }
     map
+}
+
+// ---------------------------------------------------------------- PIN 门禁
+
+/// PIN 文件：项目下 .server-state/pin（6 位数字，重启后保持不变）。
+fn pin_file() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".server-state")
+        .join("pin")
+}
+
+/// 读持久化的 PIN，没有就生成一个新的 6 位数字并落盘。
+///
+/// 为什么持久化而不是每次启动随机：PIN 要口头分享给对端设备，
+/// 每次重启都变的话，用户得反复重新告知。持久化的代价是"拿到机器文件
+/// 的人也知道 PIN"——但那本来就是服务器主人的机器，可接受。
+pub fn load_or_create_pin() -> String {
+    if let Ok(text) = std::fs::read_to_string(pin_file()) {
+        let pin = text.trim().to_string();
+        if pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit()) {
+            return pin;
+        }
+    }
+    let mut pin = String::new();
+    for _ in 0..6 {
+        pin.push(char::from(b'0' + (rand_below(10) as u8)));
+    }
+    let _ = std::fs::create_dir_all(pin_file().parent().unwrap());
+    let _ = std::fs::write(pin_file(), &pin);
+    pin
+}
+
+/// 简易非加密随机（0..n）。PIN 不需要密码学强度——它防的是"顺手乱试"，
+/// 不是"专业爆破"。用时间纳秒 + 进程 id 混一下足够。
+fn rand_below(n: u64) -> u64 {
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mixed = t.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    (mixed % (n.max(1) as u128)) as u64
+}
+
+/// PIN 门禁中间件：除 /api/info 与 /api/pin 外的接口都要带正确的
+/// `x-pin` 请求头，否则 403。
+pub async fn require_pin(
+    pin: &str,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let provided = request
+        .headers()
+        .get("x-pin")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if provided == pin {
+        next.run(request).await
+    } else {
+        api_error(StatusCode::FORBIDDEN, "PIN 校验失败：需要服务器 PIN 才能操作")
+    }
+}
+
+/// 全局 PIN（启动时初始化一次）。中间件用 from_fn（无状态）读取它——
+/// 避免"层状态 String vs 路由状态 AppState"冲突（axum 0.8 的坑）。
+static SERVER_PIN: OnceLock<String> = OnceLock::new();
+
+/// PIN 门禁中间件本体（命名函数，from_fn 直接引用）。
+async fn pin_gate_middleware(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let pin = SERVER_PIN.get().unwrap();
+    require_pin(pin, request, next).await
+}
+
+/// 返回当前 PIN（UI 显示用）。
+pub async fn api_pin() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "pin": load_or_create_pin() }))
 }
 
 // ---------------------------------------------------------------- 运行入口

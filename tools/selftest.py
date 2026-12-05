@@ -23,6 +23,7 @@ import uuid
 # 写死 8765 就只能测命令行版，测不了桌面窗口版。
 _port = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FS_PORT", "8765"))
 BASE = "http://127.0.0.1:%s" % _port
+PIN = None  # PIN 门禁：main() 里先取，请求统一带 x-pin 头
 # 测试用的临时文件放在项目目录下的 .selftest-tmp，测完自动删除。
 #
 # 为什么不用系统临时目录（tempfile.gettempdir()）？
@@ -103,24 +104,30 @@ def _multipart_form(fields, paths):
 
 
 def post_form(url, fields, paths):
-    """发一次带表单字段和文件的 POST。"""
+    """发一次带表单字段和文件的 POST。带 PIN 头。"""
     body, ctype = _multipart_form(fields, paths)
+    hdrs = {"Content-Type": ctype}
+    if PIN:
+        hdrs["x-pin"] = PIN
     req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": ctype}, method="POST"
+        url, data=body, headers=hdrs, method="POST"
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
         return resp.status, resp.read()
 
 
 def get(url, headers=None):
-    """发一次 GET。
+    """发一次 GET。PIN 门禁生效后所有数据接口都要 x-pin 头。
 
     注意 headers 返回的是 email.message.Message 对象，不要转成 dict！
     因为 HTTP 头名不区分大小写，Message.get() 也不区分，
     而 dict.get() 区分 —— 转成 dict 后用 "Content-Range" 就查不到
     实际是小写 "content-range" 的键，会误判成"服务器没返回该头"。
     """
-    req = urllib.request.Request(url, headers=headers or {})
+    hdrs = dict(headers or {})
+    if PIN:
+        hdrs.setdefault("x-pin", PIN)
+    req = urllib.request.Request(url, headers=hdrs)
     with urllib.request.urlopen(req, timeout=20) as resp:
         return resp.status, resp.read(), resp.headers
 
@@ -131,9 +138,12 @@ def post_upload(paths):
 
 
 def post_raw(url, body, ctype):
-    """发一次任意 multipart POST，返回 (status, json)。"""
+    """发一次任意 multipart POST，返回 (status, json)。带 PIN 头。"""
+    hdrs = {"Content-Type": ctype}
+    if PIN:
+        hdrs["x-pin"] = PIN
     req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": ctype}, method="POST"
+        url, data=body, headers=hdrs, method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -147,7 +157,37 @@ def post_raw(url, body, ctype):
 
 
 def main():
+    global PIN
     ok = True
+
+    # --- 0 PIN 门禁 ---
+    # /api/pin 是开放接口（引导用），据此拿到 PIN；数据接口全部要 x-pin 头。
+    try:
+        with urllib.request.urlopen(BASE + "/api/pin", timeout=10) as resp:
+            PIN = json.loads(resp.read().decode("utf-8"))["pin"]
+        print(f"[0 PIN] 服务器 PIN = {PIN}")
+        # 错误 PIN 必须被拒
+        req = urllib.request.Request(BASE + "/api/files",
+                                     headers={"x-pin": "000000"})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            print("[0 PIN] 错误 PIN 竟然通过了 —— 门禁失效！")
+            ok = False
+        except urllib.error.HTTPError as exc:
+            print(f"[0 PIN] 错误 PIN 被拒 HTTP {exc.code}（符合预期）")
+            ok &= exc.code == 403
+        # 无 PIN 头也必须被拒
+        req = urllib.request.Request(BASE + "/api/files")
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            print("[0 PIN] 无 PIN 头竟然通过了 —— 门禁失效！")
+            ok = False
+        except urllib.error.HTTPError as exc:
+            print(f"[0 PIN] 无 PIN 被拒 HTTP {exc.code}（符合预期）")
+            ok &= exc.code == 403
+    except Exception as exc:
+        print(f"[0 PIN] 失败: {exc!r}")
+        ok = False
 
     src = os.path.join(TMP, "fstest_confirm_%d.bin" % int(time.time()))
     payload = b"File Shell self test line\n" * 500
@@ -163,7 +203,7 @@ def main():
         req = urllib.request.Request(
             BASE + "/api/upload/request",
             data=json.dumps({"files": [{"name": confirm_name, "size": len(payload)}]}).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-pin": PIN},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -205,7 +245,7 @@ def main():
             conf = urllib.request.Request(
                 BASE + "/api/upload/confirm",
                 data=json.dumps({"request_id": request_id, "accept": True}).encode(),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "x-pin": PIN},
                 method="POST",
             )
             with urllib.request.urlopen(conf, timeout=10) as resp:
@@ -319,7 +359,7 @@ def main():
         req = urllib.request.Request(
             BASE + "/api/upload/request",
             data=json.dumps({"files": [{"name": "fstest_big.bin", "size": len(big_payload)}]}).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-pin": PIN},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -430,7 +470,7 @@ def main():
         conf = urllib.request.Request(
             BASE + "/api/upload/confirm",
             data=json.dumps({"request_id": big_request_id, "accept": True}).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-pin": PIN},
             method="POST",
         )
         with urllib.request.urlopen(conf, timeout=10) as resp:
@@ -494,7 +534,7 @@ def main():
         req = urllib.request.Request(
             BASE + "/api/upload/request",
             data=json.dumps({"files": [{"name": "fstest_reject.bin", "size": 4321}]}).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-pin": PIN},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -509,7 +549,7 @@ def main():
         conf = urllib.request.Request(
             BASE + "/api/upload/confirm",
             data=json.dumps({"request_id": rid, "accept": False}).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-pin": PIN},
             method="POST",
         )
         with urllib.request.urlopen(conf, timeout=10) as resp:
@@ -523,6 +563,116 @@ def main():
         ok &= status9 == 200 and rejected and discarded
     except Exception as exc:
         print(f"[9 拒绝] 失败: {exc!r}")
+        ok = False
+
+    # --- 10 SHA-256 校验：坏哈希拒收、好哈希放行 ---
+    try:
+        import hashlib
+        good_hash = hashlib.sha256(payload).hexdigest()
+        bad_hash = "0" * 64
+        # FormData 的文件名必须与清单名一致（服务端按它找暂存文件）
+        for tag, use_hash in (("fstest_hash.bin", bad_hash),
+                              ("fstest_hash_ok.bin", good_hash)):
+            src10 = os.path.join(TMP, tag)
+            with open(src10, "wb") as fh:
+                fh.write(payload)
+            req = urllib.request.Request(
+                BASE + "/api/upload/request",
+                data=json.dumps({"files": [{"name": tag, "size": len(payload), "sha256": use_hash}]}).encode(),
+                headers={"Content-Type": "application/json", "x-pin": PIN},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                rid = json.loads(resp.read().decode("utf-8"))["request_id"]
+            body10, ctype10 = _multipart_form(
+                [("request", rid)], [("files", src10)]
+            )
+            status10, _ = post_raw(BASE + "/api/upload", body10, ctype10)
+            conf = urllib.request.Request(
+                BASE + "/api/upload/confirm",
+                data=json.dumps({"request_id": rid, "accept": True}).encode(),
+                headers={"Content-Type": "application/json", "x-pin": PIN},
+                method="POST",
+            )
+            with urllib.request.urlopen(conf, timeout=10) as resp:
+                result10 = json.loads(resp.read().decode("utf-8"))
+            names = [f.get("name") for f in
+                     json.loads(get(BASE + "/api/files")[1].decode("utf-8")).get("files", [])
+                     if isinstance(f, dict)]
+            if use_hash == bad_hash:
+                # 坏哈希：corrupted 列表有它，且没落盘
+                bad_discarded = tag not in names
+                print(f"[10 哈希] 坏哈希报备上传 HTTP {status10}，"
+                      f"坏文件未落盘 = {bad_discarded}")
+                ok &= status10 == 200 and bad_discarded
+            else:
+                good_landed = tag in names
+                print(f"[10 哈希] 好哈希报备上传 HTTP {status10}，落盘 = {good_landed}")
+                ok &= status10 == 200 and good_landed
+    except Exception as exc:
+        print(f"[10 哈希] 失败: {exc!r}")
+        ok = False
+
+    # --- 11 剪贴板文本互传 ---
+    try:
+        send = urllib.request.Request(
+            BASE + "/api/clipboard/send",
+            data=json.dumps({"text": "hello from selftest"}).encode(),
+            headers={"Content-Type": "application/json", "x-pin": PIN},
+            method="POST",
+        )
+        with urllib.request.urlopen(send, timeout=10) as resp:
+            status11 = resp.status
+        _, body11, _ = get(BASE + "/api/clipboard")
+        data11 = json.loads(body11.decode("utf-8"))
+        same = data11.get("text") == "hello from selftest" and data11.get("mtime", 0) > 0
+        print(f"[11 剪贴板] 发送 HTTP {status11}，收到回读 = {data11.get('text')!r}，"
+              f"mtime > 0 = {data11.get('mtime', 0) > 0}")
+        ok &= status11 == 200 and same
+    except Exception as exc:
+        print(f"[11 剪贴板] 失败: {exc!r}")
+        ok = False
+
+    # --- 12 文件夹结构落地：manifest 带 path → 子目录 ---
+    try:
+        folder_src = os.path.join(TMP, "fstest_folder_src.bin")
+        with open(folder_src, "wb") as fh:
+            fh.write(b"folder-content")
+        req = urllib.request.Request(
+            BASE + "/api/upload/request",
+            data=json.dumps({"files": [
+                {"name": "fstest_folder_src.bin", "size": 13,
+                 "path": "vacation/fstest_folder_src.bin"}]}).encode(),
+            headers={"Content-Type": "application/json", "x-pin": PIN},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            rid = json.loads(resp.read().decode("utf-8"))["request_id"]
+        body12, ctype12 = _multipart_form(
+            [("request", rid)], [("files", folder_src)]
+        )
+        status12, _ = post_raw(BASE + "/api/upload", body12, ctype12)
+        conf = urllib.request.Request(
+            BASE + "/api/upload/confirm",
+            data=json.dumps({"request_id": rid, "accept": True}).encode(),
+            headers={"Content-Type": "application/json", "x-pin": PIN},
+            method="POST",
+        )
+        with urllib.request.urlopen(conf, timeout=10) as resp:
+            result12 = json.loads(resp.read().decode("utf-8"))
+        # 文件应落在 downloads/vacation/ 下
+        landed = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              "downloads", "vacation", "fstest_folder_src.bin")
+        structured = os.path.isfile(landed)
+        # 平铺目录里不应有它
+        flat = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "downloads", "fstest_folder_src.bin")
+        not_flat = not os.path.isfile(flat)
+        print(f"[12 文件夹] 上传 HTTP {status12}，结构化落地 downloads/vacation/ = {structured}，"
+              f"平铺目录无该文件 = {not_flat}")
+        ok &= status12 == 200 and structured and not_flat
+    except Exception as exc:
+        print(f"[12 文件夹] 失败: {exc!r}")
         ok = False
 
     print()

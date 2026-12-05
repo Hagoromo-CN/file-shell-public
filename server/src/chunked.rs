@@ -60,6 +60,9 @@ pub struct Meta {
     pub status: String,
     /// 关联的报备请求 id（confirm 机制）
     pub request: Option<String>,
+    /// 文件夹传输的相对路径（"vacation/photo.jpg"；单文件为 None）
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 // ---------------------------------------------------------------- 收分片
@@ -79,6 +82,7 @@ pub async fn upload_chunk(
     let mut index: Option<u32> = None;
     let mut total: Option<u32> = None;
     let mut request_id: Option<String> = None;
+    let mut path: Option<String> = None;
 
     loop {
         let mut field = match multipart.next_field().await.map_err(|e| {
@@ -130,6 +134,11 @@ pub async fn upload_chunk(
                     api_error(StatusCode::BAD_REQUEST, &format!("读取 request 失败：{e}"))
                 })?);
             }
+            "path" => {
+                path = Some(field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 path 失败：{e}"))
+                })?);
+            }
             "chunk" => {
                 let session = session.ok_or_else(|| {
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 session")
@@ -147,7 +156,8 @@ pub async fn upload_chunk(
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 total")
                 })?;
                 let request_id = request_id.as_deref();
-                return save_part(&session, &filename, size, index, total, request_id, field).await;
+                let path = path.as_deref();
+                return save_part(&session, &filename, size, index, total, request_id, path, field).await;
             }
             _ => {
                 // 未知字段：读掉并忽略（浏览器可能附加别的表单字段）
@@ -166,6 +176,7 @@ async fn save_part(
     index: u32,
     total: u32,
     request_id: Option<&str>,
+    path: Option<&str>,
     mut field: axum::extract::multipart::Field<'_>,
 ) -> Result<Json<serde_json::Value>, Response> {
     if size == 0 || total == 0 || index >= total {
@@ -190,6 +201,7 @@ async fn save_part(
             total,
             status: "pending".to_string(),
             request: request_id.map(|s| s.to_string()),
+            path: path.map(|s| s.to_string()),
         };
         std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap())
             .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写元数据失败：{e}")))?;
@@ -322,7 +334,11 @@ pub async fn upload_commit(
     }
 
     // 流式拼接：1MB 缓冲边读边写，4GB 的文件也只用 1MB 内存
-    let target = unique_path(&state.dir, &safe_name(&filename));
+    // 文件夹传输（meta.path 有值）→ 保留目录结构落地；否则平铺
+    let target = match &meta.path {
+        Some(p) if p.contains('/') => crate::filenames::land_path(&state.dir, p),
+        _ => unique_path(&state.dir, &safe_name(&filename)),
+    };
     let mut out = std::fs::File::create(&target).map_err(|e| {
         api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建目标文件失败：{e}"))
     })?;
@@ -354,9 +370,14 @@ pub async fn upload_commit(
     }
 
     let saved_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    // 结构化落地时显示相对路径，平铺时显示文件名
+    let display_name = match &meta.path {
+        Some(p) if p.contains('/') => p.clone(),
+        _ => filename.clone(),
+    };
     Ok(Json(CommitResp {
         ok: true,
-        name: target.file_name().unwrap().to_string_lossy().into_owned(),
+        name: display_name,
         size_text: crate::api::human_size(saved_size),
     }))
 }

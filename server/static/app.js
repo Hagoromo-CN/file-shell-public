@@ -45,6 +45,18 @@ const dom = {
   qrCanvas:    $('qrCanvas'),
   qrToggle:    $('qrToggle'),
   qrClose:     $('qrClose'),
+  folderInput: $('folderInput'),
+  folderBtn:   $('folderBtn'),
+  clipInput:   $('clipInput'),
+  clipSend:    $('clipSend'),
+  clipIncomingBox: $('clipIncomingBox'),
+  clipIncoming:$('clipIncoming'),
+  clipCopy:    $('clipCopy'),
+  pinOverlay:  $('pinOverlay'),
+  pinInput:    $('pinInput'),
+  pinError:    $('pinError'),
+  pinSubmit:   $('pinSubmit'),
+  pinDisplay:  $('pinDisplay'),
 };
 
 // ---------------------------------------------------------------- 小工具
@@ -98,11 +110,89 @@ function setStatus(text, kind = '') {
   dom.statusText.className = `status ${kind}`.trim();
 }
 
+// ---------------------------------------------------------------- PIN
+
+/**
+ * 带 PIN 的 fetch 封装：所有数据接口都要 x-pin 请求头。
+ * PIN 存在 sessionStorage（标签页级，刷新还在，关掉就没了——
+ * 比 localStorage 安全一点：别人拿到你电脑也读不到已打开的标签页）。
+ */
+function currentPin() {
+  try { return sessionStorage.getItem('fs_pin') || ''; } catch { return ''; }
+}
+
+async function fsFetch(url, options) {
+  const pin = currentPin();
+  const headers = new Headers(options?.headers);
+  if (pin) headers.set('x-pin', pin);
+  return fetch(url, { ...options, headers });
+}
+
+/**
+ * 启动 PIN 流程：
+ *   1. 拉 /api/pin（开放接口）把 PIN 显示在地址卡 —— 服务器主人要把它
+ *      告诉对端。注意：/api/pin 是开放的，同网段的人能直接读到 PIN，
+ *      所以 PIN 防的是"随手乱连"，不是"主动枚举 API 的攻击者"——
+ *      真正的数据接口全部 PIN 门禁，读到 PIN 之前什么都做不了。
+ *   2. sessionStorage 里有 PIN 就静默验证（调一次 /api/files），
+ *      通过就直接进；403 就清掉重新弹层。
+ *   3. 没有就弹输入层。
+ */
+async function initPin() {
+  let pin = '';
+  try {
+    const res = await fetch('/api/pin');
+    if (res.ok) pin = (await res.json()).pin || '';
+  } catch { /* 拿不到就当空 */ }
+  dom.pinDisplay.textContent = pin || '（服务端未提供）';
+
+  const stored = currentPin();
+  if (stored) {
+    // 静默验证
+    try {
+      const res = await fsFetch('/api/files');
+      if (res.ok) return;   // PIN 有效，直接用
+    } catch { /* fallthrough 重新输入 */ }
+    try { sessionStorage.removeItem('fs_pin'); } catch { /* 忽略 */ }
+  }
+  showPinOverlay();
+}
+
+function showPinOverlay() {
+  dom.pinOverlay.hidden = false;
+  dom.pinInput.value = '';
+  dom.pinError.hidden = true;
+  dom.pinInput.focus();
+}
+
+async function submitPin() {
+  const pin = dom.pinInput.value.trim();
+  if (!/^\d{6}$/.test(pin)) {
+    dom.pinError.textContent = 'PIN 是 6 位数字';
+    dom.pinError.hidden = false;
+    return;
+  }
+  try {
+    sessionStorage.setItem('fs_pin', pin);
+    const res = await fsFetch('/api/files');
+    if (res.ok) {
+      dom.pinOverlay.hidden = true;
+      return;
+    }
+    dom.pinError.textContent = 'PIN 不正确，请重试';
+    dom.pinError.hidden = false;
+    sessionStorage.removeItem('fs_pin');
+  } catch {
+    dom.pinError.textContent = '网络错误，请重试';
+    dom.pinError.hidden = false;
+  }
+}
+
 // ---------------------------------------------------------------- 本机信息
 
 async function loadInfo() {
   try {
-    const res = await fetch('/api/info');
+    const res = await fsFetch('/api/info');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const info = await res.json();
 
@@ -245,10 +335,12 @@ function addFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
 
-  // 按"文件名 + 大小"去重，防止用户误操作重复添加同一个文件
+  // 按"文件名 + 大小"去重，防止用户误操作重复添加同一个文件。
+  // 文件夹模式下 file.webkitRelativePath 带着目录结构（"vacation/photo.jpg"）
   for (const file of files) {
-    const dup = pending.some((p) => p.name === file.name && p.size === file.size);
-    if (!dup) pending.push(file);
+    const path = file.webkitRelativePath || '';
+    const dup = pending.some((p) => p.file.name === file.name && p.file.size === file.size);
+    if (!dup) pending.push({ file, path });
   }
 
   renderQueue();
@@ -259,7 +351,8 @@ function addFiles(fileList) {
 function renderQueue() {
   dom.queue.innerHTML = '';
 
-  pending.forEach((file, index) => {
+  pending.forEach((entry, index) => {
+    const file = entry.file;
     const item = document.createElement('div');
     item.className = 'queue-item';
 
@@ -268,8 +361,9 @@ function renderQueue() {
 
     const name = document.createElement('span');
     name.className = 'q-name';
-    name.textContent = file.name;
-    name.title = file.name;
+    // 文件夹模式下显示相对路径，让用户看清结构
+    name.textContent = entry.path || file.name;
+    name.title = entry.path || file.name;
 
     const size = document.createElement('span');
     size.className = 'q-size';
@@ -317,13 +411,24 @@ function newSessionId() {
  * 同网段的陌生人不能直接往你的文件夹里塞文件。
  * 返回 request_id；失败（服务端不可达等）抛错。
  */
-async function requestUpload(files) {
-  const res = await fetch('/api/upload/request', {
+async function requestUpload(entries) {
+  // 发送前逐文件算 SHA-256（流式分块，大文件不爆内存）——
+  // 接收方确认时服务端复验，传坏的文件直接拒收
+  const manifest = [];
+  for (const entry of entries) {
+    setStatus(`正在计算校验和（${manifest.length + 1}/${entries.length}）…`);
+    manifest.push({
+      name: entry.file.name,
+      size: entry.file.size,
+      sha256: await SHA256.fileHex(entry.file),
+      // 文件夹传输的相对路径（"vacation/photo.jpg"）；单文件为空
+      path: entry.path || undefined,
+    });
+  }
+  const res = await fsFetch('/api/upload/request', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      files: files.map((f) => ({ name: f.name, size: f.size })),
-    }),
+    body: JSON.stringify({ files: manifest }),
   });
   if (!res.ok) throw new Error(`报备失败（HTTP ${res.status}）`);
   const data = await res.json();
@@ -331,15 +436,19 @@ async function requestUpload(files) {
 }
 
 /** 单发上传（小文件快路径）：数据进暂存区，等接收方确认。 */
-function sendSingle(file, requestId, onProgress) {
+function sendSingle(file, path, requestId, onProgress) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append('request', requestId);
-    form.append('files', file, file.name);
+    // 文件夹文件用"路径扁平化名"暂存（"/" → "__"），避免暂存区里
+    // 不同目录的同名文件互相覆盖；落地时服务端按 manifest 的 path 还原结构
+    const stagedName = path ? path.split('/').join('__') : file.name;
+    form.append('files', file, stagedName);
 
     const xhr = new XMLHttpRequest();
     xhr.timeout = 0;   // 热点传大文件很慢，不设超时，交给 error 事件处理断连
     xhr.open('POST', '/api/upload');
+    xhr.setRequestHeader('x-pin', currentPin());   // PIN 门禁
 
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable) onProgress(event.loaded);
@@ -367,15 +476,15 @@ function sendSingle(file, requestId, onProgress) {
  *
  * onProgress(deltaBytes)：当前文件已上传的字节数，用于算整体百分比。
  */
-async function sendChunked(file, requestId, onProgress) {
+async function sendChunked(file, path, requestId, onProgress) {
   // 会话：localStorage 里可能留着上次没传完的（页面刷新/断线重连）
   let session = null;
-  try { session = localStorage.getItem(sessionKey(file)); } catch { /* 隐私模式可能禁用 */ }
+  try { session = localStorage.getItem(sessionKey(file, path)); } catch { /* 隐私模式可能禁用 */ }
 
   let received = [];
   if (session) {
     try {
-      const res = await fetch(`/api/upload/status?session=${encodeURIComponent(session)}`);
+      const res = await fsFetch(`/api/upload/status?session=${encodeURIComponent(session)}`);
       if (res.ok) {
         const st = await res.json();
         received = st.received;
@@ -384,7 +493,7 @@ async function sendChunked(file, requestId, onProgress) {
   }
   if (!session) {
     session = newSessionId();
-    try { localStorage.setItem(sessionKey(file), session); } catch { /* 忽略 */ }
+    try { localStorage.setItem(sessionKey(file, path), session); } catch { /* 忽略 */ }
   }
 
   const total = Math.ceil(file.size / CHUNK_SIZE);
@@ -397,6 +506,7 @@ async function sendChunked(file, requestId, onProgress) {
     form.append('session', session);
     form.append('request', requestId);          // 报备请求（confirm 门禁）
     form.append('filename', file.name);
+    form.append('path', path || '');           // 文件夹传输的相对路径
     form.append('size', String(file.size));
     form.append('index', String(index));
     form.append('total', String(total));
@@ -411,6 +521,7 @@ async function sendChunked(file, requestId, onProgress) {
           const xhr = new XMLHttpRequest();
           xhr.timeout = 0;
           xhr.open('POST', '/api/upload/chunk');
+          xhr.setRequestHeader('x-pin', currentPin());   // PIN 门禁
           xhr.upload.addEventListener('progress', (event) => {
             if (event.lengthComputable) {
               // 已上传字节 = 前面整片 + 本片进度
@@ -440,7 +551,7 @@ async function sendChunked(file, requestId, onProgress) {
   form.append('filename', file.name);
   form.append('size', String(file.size));
   form.append('total', String(total));
-  const res = await fetch('/api/upload/commit', { method: 'POST', body: form });
+  const res = await fsFetch('/api/upload/commit', { method: 'POST', body: form });
   if (!res.ok) {
     throw new Error(`拼接失败：${extractDetail(await res.text())}`);
   }
@@ -451,15 +562,16 @@ async function sendChunked(file, requestId, onProgress) {
   return data;
 }
 
-/** localStorage 键：按"文件名+大小"记住会话，页面刷新后能续传。 */
-function sessionKey(file) {
-  return `fs_chunk_${file.name}_${file.size}`;
+/** localStorage 键：按"文件名+大小+路径"记住会话，页面刷新后能续传。 */
+function sessionKey(file, path) {
+  return `fs_chunk_${file.name}_${file.size}_${path || ''}`;
 }
 
 async function sendFiles() {
   if (!pending.length) return;
 
-  const files = pending.slice();          // 拷一份，避免传输中用户又改了队列
+  const entries = pending.slice();          // 拷一份，避免传输中用户又改了队列
+  const files = entries.map((e) => e.file);
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
   pending = [];
   renderQueue();
@@ -474,13 +586,13 @@ async function sendFiles() {
   let doneBytes = 0;
   const failed = [];
 
-  // 第一步：报备（服务端建待确认清单）
+  // 第一步：报备（服务端建待确认清单；文件夹文件带相对路径）
   let requestId;
   try {
-    requestId = await requestUpload(files);
+    requestId = await requestUpload(entries);
   } catch (err) {
     setStatus(`❌ 报备失败：${err.message}`, 'err');
-    files.forEach((f) => pending.push(f));
+    entries.forEach((e) => pending.push(e));
     renderQueue();
     dom.sendBtn.disabled = false;
     dom.clearBtn.disabled = false;
@@ -490,18 +602,19 @@ async function sendFiles() {
 
   setStatus(`报备完成，等待对方确认…（共 ${humanSize(totalBytes)}）`);
 
-  for (const file of files) {
+  for (const entry of entries) {
+    const file = entry.file;
     try {
       if (file.size >= CHUNK_THRESHOLD) {
-        setStatus(`正在分块上传 ${file.name}（大文件，支持断点续传）…`);
-        await sendChunked(file, requestId, (delta) => {
+        setStatus(`正在分块上传 ${entry.path || file.name}（大文件，支持断点续传）…`);
+        await sendChunked(file, entry.path, requestId, (delta) => {
           const ratio = (doneBytes + delta) / totalBytes;
           const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.2);
           setProgress(ratio, `${humanSpeed(delta / elapsed)}`);
         });
       } else {
-        setStatus(`正在发送 ${file.name}…`);
-        await sendSingle(file, requestId, (delta) => {
+        setStatus(`正在发送 ${entry.path || file.name}…`);
+        await sendSingle(file, entry.path, requestId, (delta) => {
           const ratio = (doneBytes + delta) / totalBytes;
           const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.2);
           setProgress(ratio, `${humanSpeed(delta / elapsed)}`);
@@ -552,7 +665,7 @@ function setProgress(ratio, extra) {
 
 async function loadFiles() {
   try {
-    const res = await fetch('/api/files');
+    const res = await fsFetch('/api/files');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
@@ -610,7 +723,7 @@ async function loadFiles() {
  */
 async function pollPending() {
   try {
-    const res = await fetch('/api/upload/requests');
+    const res = await fsFetch('/api/upload/requests');
     if (!res.ok) return;
     const data = await res.json();
     const requests = data.requests || [];
@@ -653,7 +766,7 @@ async function answerPending(accept) {
   const id = dom.pendingBox.dataset.requestId;
   if (!id) return;
   try {
-    const res = await fetch('/api/upload/confirm', {
+    const res = await fsFetch('/api/upload/confirm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ request_id: id, accept }),
@@ -666,8 +779,14 @@ async function answerPending(accept) {
     dom.pendingBox.hidden = true;
     stopFlashTitle();
     if (accept) {
-      setStatus(`✅ 已接收 ${data.landed.length} 个文件`, 'ok');
-      showDoneToast(`${data.landed.length} 个文件已保存到 downloads`);
+      if (data.corrupted && data.corrupted.length) {
+        // 哈希校验失败的文件已被服务端丢弃，如实告知
+        setStatus(`⚠️ ${data.corrupted.length} 个文件校验失败已丢弃：${data.corrupted.join('、')}`, 'err');
+        showDoneToast(`${data.landed.length} 个文件已保存，${data.corrupted.length} 个损坏已丢弃`);
+      } else {
+        setStatus(`✅ 已接收 ${data.landed.length} 个文件`, 'ok');
+        showDoneToast(`${data.landed.length} 个文件已保存到 downloads`);
+      }
     } else {
       setStatus('已拒绝该文件请求', 'warn');
     }
@@ -707,6 +826,48 @@ function showDoneToast(message) {
     });
   }
   if (document.visibilityState === 'hidden') flashTitle('✅ 传输完成');
+}
+
+// ---------------------------------------------------------------- 剪贴板文本
+
+/** 发送方：POST 文本到服务端，接收方页面轮询看到。 */
+async function sendClipboardText() {
+  const text = dom.clipInput.value;
+  if (!text.trim()) {
+    setStatus('文本是空的', 'warn');
+    return;
+  }
+  try {
+    const res = await fsFetch('/api/clipboard/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    dom.clipInput.value = '';
+    setStatus('✅ 文本已发送', 'ok');
+  } catch (err) {
+    setStatus(`❌ 发送失败：${err.message}`, 'err');
+  }
+}
+
+/**
+ * 接收方：轮询剪贴板文本，mtime 变化就弹新卡片。
+ * 文本不做暂存/确认（confirm 机制主要防文件塞垃圾，文本轻量直传）。
+ */
+let lastClipMtime = 0;
+async function pollClipboard() {
+  try {
+    const res = await fsFetch('/api/clipboard');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.mtime && data.mtime !== lastClipMtime) {
+      lastClipMtime = data.mtime;
+      dom.clipIncoming.value = data.text;
+      dom.clipIncomingBox.hidden = false;
+      if (document.visibilityState === 'hidden') flashTitle('📋 收到文本');
+    }
+  } catch { /* 轮询失败下次再说 */ }
 }
 
 // ---------------------------------------------------------------- 拖拽
@@ -786,6 +947,36 @@ function bindEvents() {
     setStatus('');
   });
 
+  // 文件夹整体传输：webkitdirectory 选出整个目录，文件自带 webkitRelativePath
+  dom.folderBtn.addEventListener('click', () => dom.folderInput.click());
+  dom.folderInput.addEventListener('change', (event) => {
+    addFiles(event.target.files);
+    dom.folderInput.value = '';
+  });
+
+  // 剪贴板文本：发送 + 复制收到的
+  dom.clipSend.addEventListener('click', sendClipboardText);
+  dom.clipCopy.addEventListener('click', async () => {
+    const text = dom.clipIncoming.value;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        // http 非安全上下文：execCommand 兜底（与地址复制同款）
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setStatus('✅ 已复制到剪贴板', 'ok');
+    } catch {
+      setStatus('复制失败，请手动选择文本复制', 'warn');
+    }
+  });
+
   // Ctrl/Cmd + Enter 快捷发送
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -796,6 +987,12 @@ function bindEvents() {
   // 接收方确认：接受 / 拒绝
   dom.pendingAccept.addEventListener('click', () => answerPending(true));
   dom.pendingReject.addEventListener('click', () => answerPending(false));
+
+  // PIN 输入：按钮 + 回车提交
+  dom.pinSubmit.addEventListener('click', submitPin);
+  dom.pinInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') submitPin();
+  });
 
   // 页面从后台切回来时刷新列表——对方刚传完文件，
   // 用户切回这个标签页就该看到新文件，而不是旧数据。
@@ -812,16 +1009,23 @@ function bindEvents() {
 
 // ---------------------------------------------------------------- 启动
 
+// UI 先就位（按钮绑定、队列渲染），再过 PIN 门禁，最后加载数据
 bindEvents();
 renderQueue();
-loadInfo();
-loadFiles();
-pollPending();
 
-// 每 5 秒轮询一次待确认请求（比文件列表的 8 秒勤一点，确认要尽快看到）
-setInterval(pollPending, 5000);
+function startApp() {
+  loadInfo();
+  loadFiles();
+  pollPending();
+  pollClipboard();
+  // 每 5 秒轮询一次待确认请求（比文件列表的 8 秒勤一点，确认要尽快看到）
+  setInterval(pollPending, 5000);
+  setInterval(pollClipboard, 5000);
+  // 每 8 秒轮询一次文件列表。
+  // 更优雅的做法是 WebSocket 推送，但 MVP 阶段轮询足够，
+  // 而且代码量少一个数量级，出问题时也好排查。
+  setInterval(loadFiles, 8000);
+}
 
-// 每 8 秒轮询一次文件列表。
-// 更优雅的做法是 WebSocket 推送，但 MVP 阶段轮询足够，
-// 而且代码量少一个数量级，出问题时也好排查。
-setInterval(loadFiles, 8000);
+// 先过 PIN 门禁（已验证或用户输入完成），再加载主界面
+initPin().finally(startApp);

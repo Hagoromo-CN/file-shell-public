@@ -86,6 +86,27 @@ pub fn resolve_inside(dir: &std::path::Path, name: &str) -> Result<std::path::Pa
     }
 }
 
+/// 文件夹传输的落地路径：把相对路径（"vacation/photo.jpg"）映射成
+/// downloads 下的真实目录结构。除最后一段外都是目录（逐段 safe_name 后
+/// mkdir），最后一段是文件名（unique_path 查重）。
+pub fn land_path(dir: &std::path::Path, relative: &str) -> std::path::PathBuf {
+    let segments: Vec<&str> = relative.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    if segments.is_empty() {
+        return unique_path(dir, "未命名文件");
+    }
+    let mut dirs = &segments[..segments.len() - 1];
+    let file_name = segments[segments.len() - 1];
+    if dirs.is_empty() {
+        dirs = &[];
+    }
+    let mut target = dir.to_path_buf();
+    for d in dirs {
+        target = target.join(safe_name(d));
+        let _ = std::fs::create_dir_all(&target);
+    }
+    unique_path(&target, &safe_name(file_name))
+}
+
 /// 重名不覆盖，自动加 (1) (2) 后缀。
 pub fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let target = dir.join(name);

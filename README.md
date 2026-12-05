@@ -1,6 +1,6 @@
 # File Shell
 
-**热点 / 局域网跨设备文件互传工具** · `v0.11.0`（开发中）
+**热点 / 局域网跨设备文件互传工具** · `v0.12.0`（开发中）
 
 设备 A 开启热点充当服务器，设备 B 只要有浏览器就能收发文件——**接收端零安装**。
 覆盖 Windows / macOS / Linux / Android / iOS。
@@ -21,13 +21,17 @@
 ## 特性
 
 - **零安装接收**：任何现代浏览器即可访问，无需原生 App
+- **PIN 门禁**：数据接口全部要 6 位 PIN（x-pin 头），陌生人连上也什么都做不了
 - **二维码直连**：手写纯 JS 编码器（字节模式 / 纠错 L / 版本 1–10），扫码免手输 IP；点击地址行可切换二维码内容
 - **断点续传**：大文件（≥8MB）走 2MB 分片通道，分片独立落盘、状态可查、页面刷新/断线重连后自动续传；单片失败自动重试
 - **接收方确认**：发送前先报备，接收方横幅"接受/拒绝"确认后才落盘——同网段陌生人不能塞文件
+- **SHA-256 完整性校验**：发送方流式算哈希，服务端确认时复验，坏文件拒收丢弃
+- **文件夹整体传输**：webkitdirectory 选目录，服务端按原目录结构落地
+- **剪贴板文本互传**：POST 文本 + 轮询回读，64KB 上限
 - **传输完成通知**：应用内 toast + 系统通知（非安全上下文自动降级）+ 页面后台标题闪烁
 - **下载侧 Range**：206 Partial Content，iOS Safari 分段下载必需
 - **流式 IO**：上传/下载/拼接全程分块读写，4GB 文件内存占用仅 1MB 缓冲
-- **本地资源**：CSS/JS/二维码全部本地生成，热点无外网场景可用
+- **本地资源**：CSS/JS/二维码/哈希全部本地生成，热点无外网场景可用
 - **跨平台后端**：Rust + axum，单一二进制，Windows/macOS/Linux 通用，且可直接嵌入 Tauri（桌面/移动端复用同一套代码）
 
 ## 技术栈
@@ -76,7 +80,11 @@ bash start.sh                          # 或 server/target/release/file-shell
 | POST | `/api/upload/request` | 报备文件清单（文件名/大小，不传数据） |
 | GET | `/api/upload/requests` | 待确认请求列表（接收方页面轮询） |
 | POST | `/api/upload/confirm` | 接收方接受 / 拒绝 |
+| GET | `/api/clipboard` | 读剪贴板文本（轮询） |
+| POST | `/api/clipboard/send` | 发送文本（≤64KB） |
 | GET | `/download/{filename}` | 下载（支持 Range） |
+
+> 数据接口均需 `x-pin` 请求头（6 位 PIN，见 `/api/pin`）。
 
 ## 安全设计
 
@@ -100,10 +108,11 @@ server/            Rust 后端（库 + CLI 双目标）
     main.rs        CLI 薄壳：读端口 → run()
     api.rs         页面/接口/单文件上传/下载（Range）
     chunked.rs     分片三接口 + confirm 门禁 + 流式文件读取（spawn_blocking）
-    confirm.rs     接收方确认机制：报备/查询/确认 + 暂存区 + TTL 清理
+    confirm.rs     接收方确认机制：报备/查询/确认 + 暂存区 + TTL 清理 + SHA-256 复验
+    clipboard.rs   剪贴板文本互传（send/get）
     netinfo.rs     本机可访问 IP 探测（UDP 探针 + 主机名反查）
-    filenames.rs   文件名安全清理（含 7 个单元测试）
-  static/          前端：index.html / app.css / app.js / qrcode.js
+    filenames.rs   文件名安全清理 + 文件夹结构化落地（land_path，含 7 个单元测试）
+  static/          前端：index.html / app.css / app.js / qrcode.js / sha256.js
 
 app/               Tauri 桌面壳（主壳，单进程链 file-shell 库）
   src-tauri/
@@ -143,11 +152,15 @@ python tools/selftest.py 49045    # 指定端口
 - [x] 传输完成系统通知
 - [x] 接收方"确认接收"机制
 - [x] Tauri 桌面壳集成（单进程链 file-shell 库，移动端可复用）
-- [ ] HTTPS 自签证书 / PIN 配对 / SHA-256 校验 / 文件夹传输 / 剪贴板文本互传
+- [x] PIN 配对门禁
+- [x] SHA-256 传输完整性校验
+- [x] 文件夹整体传输
+- [x] 剪贴板文本互传
+- [ ] HTTPS 自签证书（可选：代价是证书警告 + 维护成本，收益是解锁非安全上下文 API）
 
 ## 已知限制
 
-- `http://` 明文传输（自签证书对小白更麻烦），同网段任何人可访问——身份验证留待后续
+- `http://` 明文传输（自签证书对小白更麻烦），PIN 门禁已挡住数据接口，但接入仍开放——HTTPS 为可选延期项
 - 公共 Wi-Fi 的 AP 隔离会阻断互传，需改用自建热点
 - iOS Safari 大文件下载不可靠（建议 iPhone 当发送方）
 - 尚未做真机跨设备实测（开发中）

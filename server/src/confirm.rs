@@ -55,6 +55,12 @@ pub struct Manifest {
 pub struct ManifestFile {
     pub name: String,
     pub size: u64,
+    /// 发送方计算的 SHA-256（可选；带了就在落盘前复验，坏文件拒收）
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// 文件夹传输的相对路径（"vacation/photo.jpg"；单文件为 None）
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// 超过这个时限没人确认的请求视为垃圾，整体清理（含暂存文件与会话）。
@@ -75,6 +81,12 @@ pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<Req
     for f in &body.files {
         if f.name.trim().is_empty() || f.size == 0 {
             return Err(api_error(StatusCode::BAD_REQUEST, "文件名或大小不合法"));
+        }
+        // 哈希必须是 64 位十六进制（防注入进日志/清单的任意字符）
+        if let Some(h) = &f.sha256 {
+            if h.len() != 64 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(api_error(StatusCode::BAD_REQUEST, "SHA-256 格式不合法"));
+            }
         }
     }
 
@@ -181,14 +193,37 @@ pub async fn confirm(
     }
 
     if body.accept {
-        // 单发文件落盘
+        // 单发文件落盘（先写暂存后验证：哈希不符就删掉，不进 downloads）
         let mut landed = Vec::new();
+        let mut corrupted = Vec::new();
         for f in &m.files {
             let staged = dir.join(&f.name);
             if staged.is_file() {
-                let target = unique_path(&state.dir, &safe_name(&f.name));
+                // SHA-256 复验（发送方带了哈希才验）
+                if let Some(expected) = &f.sha256 {
+                    if let Ok(data) = std::fs::read(&staged) {
+                        let actual = sha256_hex(&data);
+                        if actual != *expected {
+                            corrupted.push(f.name.clone());
+                            let _ = std::fs::remove_file(&staged);
+                            continue;
+                        }
+                    }
+                }
+                // 有相对路径 → 保留文件夹结构落地；否则平铺
+                let target = match &f.path {
+                    Some(p) if p.contains('/') => {
+                        crate::filenames::land_path(&state.dir, p)
+                    }
+                    _ => unique_path(&state.dir, &safe_name(&f.name)),
+                };
                 if std::fs::rename(&staged, &target).is_ok() {
-                    landed.push(target.file_name().unwrap().to_string_lossy().into_owned());
+                    // 结构化落地时显示相对路径（"vacation/photo.jpg"），平铺时显示文件名
+                    let display = match &f.path {
+                        Some(p) if p.contains('/') => p.clone(),
+                        _ => f.name.clone(),
+                    };
+                    landed.push(display);
                 } else {
                     // 跨盘符 rename 失败时退回复制+删除
                     if std::fs::copy(&staged, &target).is_ok() {
@@ -213,6 +248,17 @@ pub async fn confirm(
         }
         m.status = "accepted".to_string();
         let _ = std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap());
+        // 有文件损坏：单独告知（坏文件已删，剩下的正常落盘）
+        if !corrupted.is_empty() {
+            return Ok(Json(serde_json::json!({
+                "ok": true,
+                "accepted": true,
+                "landed": landed,
+                "corrupted": corrupted,
+                "message": format!("{} 个文件哈希校验失败已丢弃：{}",
+                    corrupted.len(), corrupted.join("、")),
+            })));
+        }
         Ok(Json(serde_json::json!({
             "ok": true,
             "accepted": true,
@@ -305,9 +351,17 @@ pub fn check_request_status(request_id: &str) -> Result<(), Response> {
     }
 }
 
+/// SHA-256 十六进制（小写）。用 sha2 crate（RustCrypto 审计实现）。
+pub fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    let bytes = hasher.finalize();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// 清单里还挂着这个会话吗（commit 后从清单摘掉）。
-pub fn detach_session(request_id: &str, session: &str) {
-    if let Ok(dir) = std::fs::read_dir(pending_root()) {
+pub fn detach_session(request_id: &str, session: &str) {    if let Ok(dir) = std::fs::read_dir(pending_root()) {
         for entry in dir.flatten() {
             if entry.file_name().to_string_lossy() != request_id {
                 continue;

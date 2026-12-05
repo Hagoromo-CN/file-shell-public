@@ -12,7 +12,19 @@
 </head>
 <body>
 
-  <header class="topbar">
+    <!-- PIN 输入弹层：首次访问或 PIN 失效时出现 -->
+    <div id="pinOverlay" class="pin-overlay">
+      <div class="pin-card">
+        <h2>🔒 输入服务器 PIN</h2>
+        <p class="hint">向提供此地址的设备要 6 位 PIN</p>
+        <input id="pinInput" type="password" inputmode="numeric" maxlength="6"
+               autocomplete="off" placeholder="••••••">
+        <p id="pinError" class="pin-error" hidden></p>
+        <button id="pinSubmit" class="btn primary">进入</button>
+      </div>
+    </div>
+
+    <header class="topbar">
     <div class="brand">
       <span class="logo">📁</span>
       <div>
@@ -31,6 +43,10 @@
       <div id="addressList" class="address-list">
         <div class="empty">正在探测本机地址…</div>
       </div>
+      <p class="hint small">
+        服务器 PIN：<strong id="pinDisplay">加载中…</strong>
+        <span class="pin-note">（对端设备访问时需输入此 PIN）</span>
+      </p>
 
       <!--
         二维码区：手机对着电脑扫一下就能打开地址，不用手输 IP。
@@ -85,6 +101,13 @@
         </div>
       </label>
 
+      <!--
+        文件夹整体传输：webkitdirectory 让浏览器选出整个目录（含子目录）。
+        前端把 webkitRelativePath 带上，服务端按原目录结构落地。
+      -->
+      <input type="file" id="folderInput" webkitdirectory directory multiple hidden>
+      <button id="folderBtn" class="btn ghost small">📁 选择文件夹（保留目录结构）</button>
+
       <!-- 拖拽时给个视觉反馈 -->
       <div id="dropHint" class="drop-hint" hidden>松手即可添加</div>
 
@@ -105,7 +128,25 @@
       <div id="doneToast" class="done-toast" hidden></div>
     </section>
 
-    <!-- ③ 已收到的文件 -->
+    <!-- ③ 剪贴板文本互传 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>📋 剪贴板文本</h2>
+      </div>
+      <textarea id="clipInput" rows="3" placeholder="粘贴要发给对方的文本…"></textarea>
+      <div class="actions">
+        <button id="clipSend" class="btn primary small">发送文本</button>
+      </div>
+      <div id="clipIncomingBox" class="clip-incoming" hidden>
+        <div class="clip-incoming-head">
+          <strong>收到文本</strong>
+          <button id="clipCopy" class="btn ghost small">复制</button>
+        </div>
+        <textarea id="clipIncoming" readonly rows="4"></textarea>
+      </div>
+    </section>
+
+    <!-- ④ 已收到的文件 -->
     <section class="card">
       <div class="card-head">
         <h2>已收到的文件 <span id="fileCount" class="badge">0</span></h2>
@@ -123,6 +164,7 @@
   </footer>
 
   <script src="/static/qrcode.js"></script>
+  <script src="/static/sha256.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

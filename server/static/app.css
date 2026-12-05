@@ -488,6 +488,85 @@ main {
   animation: pending-in 0.25s ease;
 }
 
+/* ---- PIN 输入弹层 ---- */
+.pin-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 12, 16, 0.82);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.pin-card {
+  width: min(320px, 86vw);
+  padding: 26px 24px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+
+.pin-card h2 { margin: 0; font-size: 18px; }
+
+#pinInput {
+  font-size: 22px;
+  letter-spacing: 0.4em;
+  text-align: center;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--text);
+}
+
+.pin-error {
+  margin: 0;
+  color: var(--err);
+  font-size: 13px;
+}
+
+.pin-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---- 文件夹按钮与剪贴板 ---- */
+#folderBtn { margin-top: 10px; }
+
+#clipInput,
+#clipIncoming {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--text);
+  resize: vertical;
+}
+
+.clip-incoming {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--card-2);
+}
+
+.clip-incoming-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
 /* ---- 窄屏适配 ---- */
 @media (max-width: 480px) {
   main { padding: 14px 12px 32px; gap: 14px; }

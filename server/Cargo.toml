@@ -1,6 +1,6 @@
 [package]
 name = "file-shell"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 description = "File Shell 传输引擎（Rust 重写版，替代原 Python/FastAPI 后端）"
 
@@ -29,6 +29,9 @@ hostname = "0.4"
 futures-util = "0.3"
 # channel 流的 ReceiverStream（下载流式读取用）
 tokio-stream = "0.1"
+# SHA-256 传输完整性校验（RustCrypto 审计实现；浏览器端 sha256.js 手写是因为
+# 热点场景不能引 CDN，Rust 依赖是编译期内置，用审计过的 crate 更安全）
+sha2 = "0.10"
 
 [profile.release]
 # 保留调试符号，出问题时 cargo run --release 也能打栈
