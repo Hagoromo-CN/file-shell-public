@@ -1,6 +1,6 @@
 {
   "name": "file-shell",
-  "version": "0.1.0",
+  "version": "0.10.1",
   "description": "热点/局域网跨设备文件互传工具",
   "main": "desktop/main.js",
   "author": "File Shell",

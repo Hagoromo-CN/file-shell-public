@@ -1,6 +1,6 @@
 [package]
 name = "file-shell"
-version = "0.2.0"
+version = "0.10.1"
 edition = "2021"
 description = "File Shell 传输引擎（Rust 重写版，替代原 Python/FastAPI 后端）"
 
