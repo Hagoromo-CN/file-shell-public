@@ -103,7 +103,10 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 - **安装包（推荐）**：`npx tauri build` 生成 NSIS 安装器
   `app/src-tauri/target/release/bundle/nsis/FileShell_1.0.0_x64-setup.exe`——
   双击安装，中英文语言选择，自动静默下载 WebView2 运行时，
-  数据落 `%APPDATA%\FileShell`，卸载不丢数据
+  数据落 `%APPDATA%\FileShell`，卸载不丢数据。秒装，无需网络
+- **源码编译安装器**（备选）：`app/src-tauri/installer/一键安装.bat`——
+  双击自动安装 Rust 工具链 + 编译 + 安装。适合需要自定义编译的场景
+  （需联网下载 Rust 工具链 ~150MB，首次约 10-15 分钟）
 - **免安装版**：直接拷贝 `server/target/release/file-shell.exe`（命令行版）
   或 `app/src-tauri/target/release/file-shell-app.exe`（窗口版）
 - **命令行版**：`start.bat` / `start.sh`（首跑自动编译后端）
