@@ -29,3 +29,6 @@ desktop.ini
 .vscode/
 .idea/
 *.swp
+
+# ---- 服务端运行时状态（PIN、剪贴板缓存，不入库）----
+.server-state/
