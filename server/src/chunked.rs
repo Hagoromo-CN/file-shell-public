@@ -46,11 +46,20 @@ fn session_dir(session: &str) -> Result<PathBuf, Response> {
     Ok(uploads_dir().join(session))
 }
 
+/// 不校验的会话目录（confirm.rs 模块内部使用，调用方已自行保证 id 合法）。
+pub fn session_dir_unchecked(session: &str) -> PathBuf {
+    uploads_dir().join(session)
+}
+
 #[derive(Serialize, Deserialize)]
-struct Meta {
-    filename: String,
-    size: u64,
-    total: u32,
+pub struct Meta {
+    pub filename: String,
+    pub size: u64,
+    pub total: u32,
+    /// pending（报备中）/ approved（接收方已确认）/ committed（已拼接）
+    pub status: String,
+    /// 关联的报备请求 id（confirm 机制）
+    pub request: Option<String>,
 }
 
 // ---------------------------------------------------------------- 收分片
@@ -69,6 +78,7 @@ pub async fn upload_chunk(
     let mut size: Option<u64> = None;
     let mut index: Option<u32> = None;
     let mut total: Option<u32> = None;
+    let mut request_id: Option<String> = None;
 
     loop {
         let mut field = match multipart.next_field().await.map_err(|e| {
@@ -115,6 +125,11 @@ pub async fn upload_chunk(
                         .map_err(|_| api_error(StatusCode::BAD_REQUEST, "total 不合法"))?,
                 );
             }
+            "request" => {
+                request_id = Some(field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 request 失败：{e}"))
+                })?);
+            }
             "chunk" => {
                 let session = session.ok_or_else(|| {
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 session")
@@ -131,7 +146,8 @@ pub async fn upload_chunk(
                 let total = total.ok_or_else(|| {
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 total")
                 })?;
-                return save_part(&session, &filename, size, index, total, field).await;
+                let request_id = request_id.as_deref();
+                return save_part(&session, &filename, size, index, total, request_id, field).await;
             }
             _ => {
                 // 未知字段：读掉并忽略（浏览器可能附加别的表单字段）
@@ -149,6 +165,7 @@ async fn save_part(
     size: u64,
     index: u32,
     total: u32,
+    request_id: Option<&str>,
     mut field: axum::extract::multipart::Field<'_>,
 ) -> Result<Json<serde_json::Value>, Response> {
     if size == 0 || total == 0 || index >= total {
@@ -167,9 +184,19 @@ async fn save_part(
     // 会话元数据写进 meta.json，断点续传时客户端靠 status 接口就能知道还缺哪些片
     let meta_path = sdir.join("meta.json");
     if !meta_path.exists() {
-        let meta = Meta { filename: filename.to_string(), size, total };
+        let meta = Meta {
+            filename: filename.to_string(),
+            size,
+            total,
+            status: "pending".to_string(),
+            request: request_id.map(|s| s.to_string()),
+        };
         std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap())
             .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写元数据失败：{e}")))?;
+        // 把这个会话挂到报备清单下（confirm 机制：commit 前需接收方确认）
+        if let Some(rid) = request_id {
+            crate::confirm::attach_session(rid, session).map_err(|e| e)?;
+        }
     }
 
     let part = sdir.join(format!("p{:04}.part", index));
@@ -277,6 +304,11 @@ pub async fn upload_commit(
         return Err(api_error(StatusCode::BAD_REQUEST, "会话元数据与提交参数不一致"));
     }
 
+    // confirm 门禁：报备的请求必须已被接收方确认，才允许拼接落盘
+    if let Some(request_id) = &meta.request {
+        crate::confirm::check_request_status(request_id)?;
+    }
+
     // 校验：分片数量、每片大小都要和 meta 对得上
     for i in 0..total {
         let part = sdir.join(format!("p{i:04}.part"));
@@ -316,6 +348,10 @@ pub async fn upload_commit(
 
     // 拼接完成，清掉会话目录（别让 .uploads 越攒越多）
     let _ = std::fs::remove_dir_all(&sdir);
+    // 从报备清单里摘掉这个会话（清单等其他文件确认时收尾）
+    if let Some(request_id) = &meta.request {
+        crate::confirm::detach_session(request_id, &session);
+    }
 
     let saved_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     Ok(Json(CommitResp {

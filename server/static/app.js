@@ -35,6 +35,12 @@ const dom = {
   statusText:  $('statusText'),
   fileList:    $('fileList'),
   fileCount:   $('fileCount'),
+  pendingBox:  $('pendingBox'),
+  pendingCount:$('pendingCount'),
+  pendingNames:$('pendingNames'),
+  pendingAccept:$('pendingAccept'),
+  pendingReject:$('pendingReject'),
+  doneToast:   $('doneToast'),
   qrBlock:     $('qrBlock'),
   qrCanvas:    $('qrCanvas'),
   qrToggle:    $('qrToggle'),
@@ -304,18 +310,31 @@ function newSessionId() {
     Math.floor(Math.random() * 16).toString(16));
 }
 
-/** localStorage 键：按"文件名+大小"记住会话，页面刷新后能续传。 */
-function sessionKey(file) {
-  return `fs_chunk_${file.name}_${file.size}`;
+/**
+ * 报备文件清单：发送数据之前先告诉服务端"我要传这些文件"。
+ *
+ * 接收方确认前，文件只写进服务端暂存区，不会落盘 downloads ——
+ * 同网段的陌生人不能直接往你的文件夹里塞文件。
+ * 返回 request_id；失败（服务端不可达等）抛错。
+ */
+async function requestUpload(files) {
+  const res = await fetch('/api/upload/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      files: files.map((f) => ({ name: f.name, size: f.size })),
+    }),
+  });
+  if (!res.ok) throw new Error(`报备失败（HTTP ${res.status}）`);
+  const data = await res.json();
+  return data.request_id;
 }
 
-/**
- * 单发上传（小文件快路径）：一次 XHR 传完。
- * 保留 upload.onprogress 是因为 fetch 拿不到上传进度。
- */
-function sendSingle(file, onProgress) {
+/** 单发上传（小文件快路径）：数据进暂存区，等接收方确认。 */
+function sendSingle(file, requestId, onProgress) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
+    form.append('request', requestId);
     form.append('files', file, file.name);
 
     const xhr = new XMLHttpRequest();
@@ -343,11 +362,12 @@ function sendSingle(file, onProgress) {
  *   1. 向 /api/upload/status 问一次"哪些分片服务端已经有了"
  *      —— 重试、页面刷新后重新加入传输，都靠这一步跳过已有分片
  *   2. 缺的分片逐个上传（XHR，单片失败重试 3 次）
- *   3. 全到齐后调 /api/upload/commit 拼接
+ *   3. 全到齐后调 /api/upload/commit 拼接（服务端会校验报备请求
+ *      是否已被接收方确认，未确认不放行）
  *
  * onProgress(deltaBytes)：当前文件已上传的字节数，用于算整体百分比。
  */
-async function sendChunked(file, onProgress) {
+async function sendChunked(file, requestId, onProgress) {
   // 会话：localStorage 里可能留着上次没传完的（页面刷新/断线重连）
   let session = null;
   try { session = localStorage.getItem(sessionKey(file)); } catch { /* 隐私模式可能禁用 */ }
@@ -362,7 +382,7 @@ async function sendChunked(file, onProgress) {
       }
     } catch { /* 服务端重启导致会话丢失，就当全新开始 */ }
   }
-  if (!session || received === null) {
+  if (!session) {
     session = newSessionId();
     try { localStorage.setItem(sessionKey(file), session); } catch { /* 忽略 */ }
   }
@@ -375,6 +395,7 @@ async function sendChunked(file, onProgress) {
     const blob = file.slice(index * CHUNK_SIZE, Math.min((index + 1) * CHUNK_SIZE, file.size));
     const form = new FormData();
     form.append('session', session);
+    form.append('request', requestId);          // 报备请求（confirm 门禁）
     form.append('filename', file.name);
     form.append('size', String(file.size));
     form.append('index', String(index));
@@ -413,7 +434,7 @@ async function sendChunked(file, onProgress) {
     if (!uploaded) throw new Error(`分片 ${index} 上传失败：${lastErr.message}`);
   }
 
-  // 全部分片到齐，交给服务端拼接
+  // 全部分片到齐，交给服务端拼接（服务端校验报备请求已确认才放行）
   const form = new FormData();
   form.append('session', session);
   form.append('filename', file.name);
@@ -430,6 +451,11 @@ async function sendChunked(file, onProgress) {
   return data;
 }
 
+/** localStorage 键：按"文件名+大小"记住会话，页面刷新后能续传。 */
+function sessionKey(file) {
+  return `fs_chunk_${file.name}_${file.size}`;
+}
+
 async function sendFiles() {
   if (!pending.length) return;
 
@@ -442,24 +468,40 @@ async function sendFiles() {
   dom.clearBtn.disabled = true;
   dom.progressWrap.hidden = false;
   setProgress(0, '');
-  setStatus(`正在发送 ${files.length} 个文件（共 ${humanSize(totalBytes)}）…`);
+  setStatus(`正在报备 ${files.length} 个文件…`);
 
   const startedAt = Date.now();
   let doneBytes = 0;
   const failed = [];
 
+  // 第一步：报备（服务端建待确认清单）
+  let requestId;
+  try {
+    requestId = await requestUpload(files);
+  } catch (err) {
+    setStatus(`❌ 报备失败：${err.message}`, 'err');
+    files.forEach((f) => pending.push(f));
+    renderQueue();
+    dom.sendBtn.disabled = false;
+    dom.clearBtn.disabled = false;
+    dom.progressWrap.hidden = true;
+    return;
+  }
+
+  setStatus(`报备完成，等待对方确认…（共 ${humanSize(totalBytes)}）`);
+
   for (const file of files) {
     try {
       if (file.size >= CHUNK_THRESHOLD) {
         setStatus(`正在分块上传 ${file.name}（大文件，支持断点续传）…`);
-        await sendChunked(file, (delta) => {
+        await sendChunked(file, requestId, (delta) => {
           const ratio = (doneBytes + delta) / totalBytes;
           const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.2);
           setProgress(ratio, `${humanSpeed(delta / elapsed)}`);
         });
       } else {
         setStatus(`正在发送 ${file.name}…`);
-        await sendSingle(file, (delta) => {
+        await sendSingle(file, requestId, (delta) => {
           const ratio = (doneBytes + delta) / totalBytes;
           const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.2);
           setProgress(ratio, `${humanSpeed(delta / elapsed)}`);
@@ -482,10 +524,12 @@ async function sendFiles() {
     dom.clearBtn.disabled = false;
   } else {
     setProgress(1, '完成');
-    setStatus(`✅ 已发送 ${files.length} 个文件`, 'ok');
+    setStatus(`✅ 已发送 ${files.length} 个文件，等待对方确认后保存`, 'ok');
+    // 文件已在暂存区，等对方点"接受"才落盘 —— 完成提示要说明这一点
+    showDoneToast(`${files.length} 个文件已传给对方，等待确认接收`);
   }
 
-  loadFiles();                        // 刷新下方列表，让用户看到刚落地的文件
+  loadFiles();                        // 刷新下方列表（接收方确认后会再刷一次）
   setTimeout(() => { dom.progressWrap.hidden = true; }, 2500);
 }
 
@@ -556,6 +600,113 @@ async function loadFiles() {
   } catch (err) {
     dom.fileList.innerHTML = `<div class="empty">加载失败：${err.message}</div>`;
   }
+}
+
+// ---------------------------------------------------------------- 接收确认
+
+/**
+ * 轮询待确认请求：同网段有人报备文件给你时，横幅提示"接受/拒绝"。
+ * 接受 → 文件从暂存区落盘 downloads；拒绝 → 服务端删除。
+ */
+async function pollPending() {
+  try {
+    const res = await fetch('/api/upload/requests');
+    if (!res.ok) return;
+    const data = await res.json();
+    const requests = data.requests || [];
+    if (!requests.length) {
+      if (!dom.pendingBox.hidden) dom.pendingBox.hidden = true;
+      return;
+    }
+    // 只显示最新的一个（多请求排队时逐个处理）
+    const req = requests[requests.length - 1];
+    dom.pendingCount.textContent = `${req.files.length} 个文件 · ${humanSize(req.total_size)}`;
+    dom.pendingNames.textContent = req.files.map((f) => f.name).join('、');
+    dom.pendingBox.hidden = false;
+    dom.pendingBox.dataset.requestId = req.id;
+    // 页面在后台时闪标题，把人叫回来点"接受"
+    if (document.visibilityState === 'hidden') flashTitle('📥 有人要传文件给你');
+  } catch { /* 轮询失败下次再说 */ }
+}
+
+/** 标题闪烁：页面在后台时把用户叫回来。恢复可见即停。 */
+let titleTimer = null;
+const BASE_TITLE = document.title;
+function flashTitle(text) {
+  if (document.visibilityState !== 'hidden' || titleTimer) return;
+  let toggle = false;
+  titleTimer = setInterval(() => {
+    document.title = (toggle = !toggle) ? text : BASE_TITLE;
+  }, 800);
+  document.addEventListener('visibilitychange', stopFlashTitle, { once: true });
+}
+function stopFlashTitle() {
+  if (titleTimer) {
+    clearInterval(titleTimer);
+    titleTimer = null;
+    document.title = BASE_TITLE;
+  }
+}
+
+/** 接收方确认：接受 → 落盘并刷新列表；拒绝 → 服务端删除。 */
+async function answerPending(accept) {
+  const id = dom.pendingBox.dataset.requestId;
+  if (!id) return;
+  try {
+    const res = await fetch('/api/upload/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: id, accept }),
+    });
+    if (!res.ok) {
+      setStatus(`确认失败（HTTP ${res.status}）`, 'err');
+      return;
+    }
+    const data = await res.json();
+    dom.pendingBox.hidden = true;
+    stopFlashTitle();
+    if (accept) {
+      setStatus(`✅ 已接收 ${data.landed.length} 个文件`, 'ok');
+      showDoneToast(`${data.landed.length} 个文件已保存到 downloads`);
+    } else {
+      setStatus('已拒绝该文件请求', 'warn');
+    }
+    loadFiles();   // 落盘了，刷新列表
+    pollPending(); // 还有别的请求就接着显示
+  } catch (err) {
+    setStatus(`确认失败：${err.message}`, 'err');
+  }
+}
+
+// ---------------------------------------------------------------- 完成通知
+
+/**
+ * 传输完成提示。优先级：
+ *   1. 系统通知 —— http://局域网地址是"非安全上下文"，大多数浏览器禁用
+ *      Notification API，所以这里能弹就弹，不能弹自动降级
+ *   2. 应用内 toast —— 页面可见时最直观
+ *   3. 标题闪烁 —— 页面在后台时把人叫回来
+ */
+function showDoneToast(message) {
+  dom.doneToast.textContent = message;
+  dom.doneToast.hidden = false;
+  setTimeout(() => { dom.doneToast.hidden = true; }, 5000);
+
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification('File Shell', { body: message });
+      return;
+    } catch { /* 忽略，走兜底 */ }
+  }
+  if ('Notification' in window && Notification.permission === 'default') {
+    // 首次发送时请求一次权限（被浏览器拒绝就永远不再问）
+    Notification.requestPermission().then((p) => {
+      if (p === 'granted') {
+        try { new Notification('File Shell', { body: message }); } catch { /* 兜底 */ }
+      }
+    });
+  }
+  if (document.visibilityState === 'hidden') flashTitle('✅ 传输完成');
 }
 
 // ---------------------------------------------------------------- 拖拽
@@ -642,10 +793,18 @@ function bindEvents() {
     }
   });
 
+  // 接收方确认：接受 / 拒绝
+  dom.pendingAccept.addEventListener('click', () => answerPending(true));
+  dom.pendingReject.addEventListener('click', () => answerPending(false));
+
   // 页面从后台切回来时刷新列表——对方刚传完文件，
   // 用户切回这个标签页就该看到新文件，而不是旧数据。
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') loadFiles();
+    if (document.visibilityState === 'visible') {
+      stopFlashTitle();
+      loadFiles();
+      pollPending();
+    }
   });
 
   bindDragDrop();
@@ -657,6 +816,10 @@ bindEvents();
 renderQueue();
 loadInfo();
 loadFiles();
+pollPending();
+
+// 每 5 秒轮询一次待确认请求（比文件列表的 8 秒勤一点，确认要尽快看到）
+setInterval(pollPending, 5000);
 
 // 每 8 秒轮询一次文件列表。
 // 更优雅的做法是 WebSocket 推送，但 MVP 阶段轮询足够，

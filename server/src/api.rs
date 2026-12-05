@@ -20,7 +20,7 @@ use axum::{
 use futures_util::StreamExt;
 use serde::Serialize;
 
-use crate::filenames::{resolve_inside, safe_name, unique_path};
+use crate::filenames::{resolve_inside, safe_name};
 use crate::netinfo;
 use crate::{api_error, headers, AppState};
 
@@ -42,10 +42,7 @@ pub async fn index(State(_state): State<AppState>) -> Response {
 
 /// 提供 css / js 等静态资源。注意：必须走本地文件，不能用 CDN，
 /// 因为热点场景下可能根本没有外网。
-pub async fn static_files(
-    State(state): State<AppState>,
-    UrlPath(path): UrlPath<String>,
-) -> Response {
+pub async fn static_files(State(_state): State<AppState>, UrlPath(path): UrlPath<String>) -> Response {
     // 与 resolve_inside 同款防护：只取最后一段，剥掉目录部分
     let clean = path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string();
     let target = match resolve_inside(&static_dir(), &clean) {
@@ -163,63 +160,85 @@ pub fn human_size(num: u64) -> String {
 
 // ---------------------------------------------------------------- 单文件上传
 
-/// 接收文件（小文件快路径）。
+/// 接收文件（confirm 机制：写入暂存区，接收方确认后才落盘 downloads）。
 ///
-/// 这里是"流式写入"：从 multipart 流里每次只读 1MB 存到硬盘。
-/// 如果一次性收完再落盘，传个 4GB 的视频会把内存吃光。
-pub async fn upload(
-    State(state): State<AppState>,
-    mut multipart: Multipart,
-) -> Result<Json<serde_json::Value>, Response> {
-    let mut saved = Vec::new();
+/// 表单字段：request（报备请求 id）+ files（文件）。
+/// 没有 request 直接 400 —— 同网段任何人不能把文件直接塞进你的 downloads。
+pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>, Response> {
+    // 先取 request 字段，再收集文件
+    let mut request_id: Option<String> = None;
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
 
     loop {
-        // 没文件名的字段不是上传文件，跳过
         let mut field = match multipart.next_field().await.map_err(|e| {
             api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}"))
         })? {
             Some(f) => f,
             None => break,
         };
-        let filename = match field.file_name() {
-            Some(name) => name.to_string(),
-            None => continue,
-        };
-        let name = safe_name(&filename);
-        let target = unique_path(&state.dir, &name);
-
-        // 流式落盘：Field 就是一个字节流，逐块读、逐块写，内存只占 1MB
-        let mut file = match std::fs::File::create(&target) {
-            Ok(f) => f,
-            Err(e) => {
-                // 写入失败时清掉半个文件，别留下损坏的残留
-                let _ = std::fs::remove_file(&target);
-                return Err(api_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    &format!("保存 {} 时出错：{e}", target.display()),
-                ));
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "request" {
+            request_id = Some(field.text().await.map_err(|e| {
+                api_error(StatusCode::BAD_REQUEST, &format!("读取 request 失败：{e}"))
+            })?);
+        } else if name == "files" {
+            let filename = match field.file_name() {
+                Some(n) => n.to_string(),
+                None => continue,
+            };
+            let mut buf = Vec::new();
+            while let Some(chunk) = field.next().await {
+                let chunk = chunk.map_err(|e| {
+                    api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("读取上传数据失败：{e}"),
+                    )
+                })?;
+                buf.extend_from_slice(&chunk);
             }
-        };
-        while let Some(chunk) = field.next().await {
-            let chunk = chunk.map_err(|e| {
-                let _ = std::fs::remove_file(&target);
-                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读取上传数据失败：{e}"))
-            })?;
-            use std::io::Write;
-            if file.write_all(&chunk).is_err() {
-                let _ = std::fs::remove_file(&target);
-                return Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, "写入失败"));
-            }
+            files.push((filename, buf));
+        } else {
+            // 未知字段：读掉并忽略
+            let _ = field.text().await;
         }
-        let saved_name = target.file_name().unwrap().to_string_lossy().into_owned();
-        let saved_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-        saved.push(serde_json::json!({
-            "name": saved_name,
-            "size_text": human_size(saved_size),
-        }));
     }
 
-    Ok(Json(serde_json::json!({ "ok": true, "saved": saved })))
+    let request_id = request_id.ok_or_else(|| {
+        api_error(
+            StatusCode::BAD_REQUEST,
+            "缺少 request 报备标识：请先调用 /api/upload/request 报备文件",
+        )
+    })?;
+
+    // 校验报备请求并拿到暂存目录
+    let staged_dir = crate::confirm::require_pending_dir(&request_id)?;
+
+    // 逐个文件写入暂存区（暂存区内重名加序号；落盘时的重名处理在 confirm）
+    let mut staged = Vec::new();
+    for (filename, data) in files {
+        let name = safe_name(&filename);
+        let mut target = staged_dir.join(&name);
+        let mut index = 1u32;
+        while target.exists() {
+            let (stem, suffix) = match name.rfind('.') {
+                Some(pos) if pos > 0 => (&name[..pos], &name[pos..]),
+                _ => (&name[..], ""),
+            };
+            target = staged_dir.join(format!("{}({}){}", stem, index, suffix));
+            index += 1;
+        }
+        std::fs::write(&target, &data).map_err(|e| {
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写入暂存区失败：{e}"))
+        })?;
+        staged.push(target.file_name().unwrap().to_string_lossy().into_owned());
+    }
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "staged": staged,
+        "waiting": true,
+        "message": "文件已接收，等待对方确认",
+    })))
 }
 
 // ---------------------------------------------------------------- 下载（Range）

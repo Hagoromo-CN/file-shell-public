@@ -1,6 +1,6 @@
 # File Shell
 
-**热点 / 局域网跨设备文件互传工具** · `v0.10.1`（开发中）
+**热点 / 局域网跨设备文件互传工具** · `v0.11.0`（开发中）
 
 设备 A 开启热点充当服务器，设备 B 只要有浏览器就能收发文件——**接收端零安装**。
 覆盖 Windows / macOS / Linux / Android / iOS。
@@ -23,6 +23,8 @@
 - **零安装接收**：任何现代浏览器即可访问，无需原生 App
 - **二维码直连**：手写纯 JS 编码器（字节模式 / 纠错 L / 版本 1–10），扫码免手输 IP；点击地址行可切换二维码内容
 - **断点续传**：大文件（≥8MB）走 2MB 分片通道，分片独立落盘、状态可查、页面刷新/断线重连后自动续传；单片失败自动重试
+- **接收方确认**：发送前先报备，接收方横幅"接受/拒绝"确认后才落盘——同网段陌生人不能塞文件
+- **传输完成通知**：应用内 toast + 系统通知（非安全上下文自动降级）+ 页面后台标题闪烁
 - **下载侧 Range**：206 Partial Content，iOS Safari 分段下载必需
 - **流式 IO**：上传/下载/拼接全程分块读写，4GB 文件内存占用仅 1MB 缓冲
 - **本地资源**：CSS/JS/二维码全部本地生成，热点无外网场景可用
@@ -67,10 +69,13 @@ bash start.sh                          # 或 server/target/release/file-shell
 | GET | `/static/{path}` | 静态资源（css/js） |
 | GET | `/api/info` | 本机信息（主机名/端口/可访问地址/存放目录） |
 | GET | `/api/files` | 已收到文件列表（时间倒序） |
-| POST | `/api/upload` | 单文件上传（小文件快路径，流式落盘） |
-| POST | `/api/upload/chunk` | 分片上传（session/filename/size/index/total + chunk） |
+| POST | `/api/upload` | 单文件上传（先报备，进暂存区，确认后落盘） |
+| POST | `/api/upload/chunk` | 分片上传（request + session/filename/size/index/total + chunk） |
 | GET | `/api/upload/status?session=` | 查询已收分片（断点续传依据） |
-| POST | `/api/upload/commit` | 全片到齐后校验并流式拼接 |
+| POST | `/api/upload/commit` | 全片到齐后校验拼接（**需接收方已确认**） |
+| POST | `/api/upload/request` | 报备文件清单（文件名/大小，不传数据） |
+| GET | `/api/upload/requests` | 待确认请求列表（接收方页面轮询） |
+| POST | `/api/upload/confirm` | 接收方接受 / 拒绝 |
 | GET | `/download/{filename}` | 下载（支持 Range） |
 
 ## 安全设计
@@ -82,7 +87,8 @@ bash start.sh                          # 或 server/target/release/file-shell
 | `unique_path()` | 重名自动加 `(1)(2)`，不覆盖 |
 | 会话白名单 | 分片 session 仅允许十六进制+连字符，堵路径穿越 |
 | 流式写入 | 上传按 1MB 分块落盘，杜绝大文件内存耗尽 |
-| 无 CDN | 全部资源本地，热点无外网可用 |
+| **confirm 机制** | 接收方确认门禁：无报备上传直接 400，commit 前未确认 403——陌生人不能往 downloads 塞文件 |
+| 无 CDN | 全部资源本地生成，热点无外网可用 |
 
 ## 项目结构
 
@@ -92,7 +98,8 @@ server/            Rust 后端
   src/
     main.rs        入口：配置、端口探测、路由、残留会话清理
     api.rs         页面/接口/单文件上传/下载（Range）
-    chunked.rs     分片三接口 + 流式文件读取（spawn_blocking）
+    chunked.rs     分片三接口 + confirm 门禁 + 流式文件读取（spawn_blocking）
+    confirm.rs     接收方确认机制：报备/查询/确认 + 暂存区 + TTL 清理
     netinfo.rs     本机可访问 IP 探测（UDP 探针 + 主机名反查）
     filenames.rs   文件名安全清理（含 7 个单元测试）
   static/          前端：index.html / app.css / app.js / qrcode.js
@@ -122,8 +129,8 @@ python tools/selftest.py 49045    # 指定端口
 - [x] MVP：上传/下载/进度/多文件/拖拽/地址探测
 - [x] 二维码扫码直连
 - [x] 上传侧分片断点续传
-- [ ] 传输完成系统通知
-- [ ] 接收方"确认接收"机制
+- [x] 传输完成系统通知
+- [x] 接收方"确认接收"机制
 - [ ] Tauri 桌面壳集成（移动端复用后端）
 - [ ] HTTPS 自签证书 / PIN 配对 / SHA-256 校验 / 文件夹传输 / 剪贴板文本互传
 

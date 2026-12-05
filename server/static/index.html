@@ -55,6 +55,24 @@
       <h2>发送文件</h2>
 
       <!--
+        接收方确认横幅：同网段有人报备要传文件给你，先在这里确认，
+        确认前文件只躺在服务端暂存区，不会落进 downloads。
+      -->
+      <div id="pendingBox" class="pending-box" hidden>
+        <div class="pending-head">
+          <span class="pending-icon">📥</span>
+          <div class="pending-title">
+            <strong id="pendingCount">0 个文件</strong>
+            <span id="pendingNames" class="pending-names"></span>
+          </div>
+        </div>
+        <div class="pending-actions">
+          <button id="pendingAccept" class="btn primary small">接受</button>
+          <button id="pendingReject" class="btn ghost small">拒绝</button>
+        </div>
+      </div>
+
+      <!--
         label 包着 input，这样点击整个虚线框都能唤起文件选择器。
         input 本身用 CSS 藏起来了（不是 display:none，那样某些浏览器会失效）。
       -->
@@ -82,6 +100,9 @@
         <span id="progressText" class="progress-text">0%</span>
       </div>
       <p id="statusText" class="status" role="status"></p>
+
+      <!-- 传输完成 toast：页面在后台时提示用户回来看 -->
+      <div id="doneToast" class="done-toast" hidden></div>
     </section>
 
     <!-- ③ 已收到的文件 -->

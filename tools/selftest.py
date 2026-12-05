@@ -12,6 +12,7 @@ r"""File Shell 自测脚本 —— 验证上传/下载/断点续传/路径防护
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -126,39 +127,95 @@ def get(url, headers=None):
 
 def post_upload(paths):
     body, ctype = _multipart(paths)
+    return post_raw(BASE + "/api/upload", body, ctype)
+
+
+def post_raw(url, body, ctype):
+    """发一次任意 multipart POST，返回 (status, json)。"""
     req = urllib.request.Request(
-        BASE + "/api/upload",
-        data=body,
-        headers={"Content-Type": ctype},
-        method="POST",
+        url, data=body, headers={"Content-Type": ctype}, method="POST"
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.status, json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8"))
+        except Exception:
+            detail = {"detail": "non-json"}
+        return exc.code, detail
 
 
 def main():
     ok = True
 
-    src = os.path.join(TMP, "fstest_upload.bin")
+    src = os.path.join(TMP, "fstest_confirm_%d.bin" % int(time.time()))
     payload = b"File Shell self test line\n" * 500
     with open(src, "wb") as fh:
         fh.write(payload)
     print("[准备] 生成测试文件 %d 字节" % len(payload))
     print()
 
-    # --- 1 上传 ---
+    # --- 1 报备 + 单发上传 + 确认落盘 ---
+    # confirm 机制：先报备（文件名/大小），上传进暂存区，确认后才落盘。
+    confirm_name = os.path.basename(src)
     try:
-        status, data = post_upload([src])
-        print("[1 上传] HTTP %d -> %s"
-              % (status, json.dumps(data, ensure_ascii=False)[:300]))
-        if status != 200:
-            ok = False
-    except urllib.error.HTTPError as exc:
-        print("[1 上传] 失败 HTTP %d: %s" % (exc.code, exc.read()[:200]))
-        ok = False
+        req = urllib.request.Request(
+            BASE + "/api/upload/request",
+            data=json.dumps({"files": [{"name": confirm_name, "size": len(payload)}]}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            request_id = json.loads(resp.read().decode("utf-8"))["request_id"]
+        print(f"[1 报备] HTTP {resp.status}，request_id = {request_id[:12]}…")
     except Exception as exc:
-        print("[1 上传] 失败: %r" % exc)
+        print(f"[1 报备] 失败: {exc!r}")
         ok = False
+        request_id = None
+
+    if request_id:
+        body, ctype = _multipart_form(
+            [("request", request_id)], [("files", src)]
+        )
+        try:
+            status, data = post_raw(BASE + "/api/upload", body, ctype)
+            print(f"[1 上传] HTTP {status} -> {json.dumps(data, ensure_ascii=False)[:150]}")
+            if status != 200:
+                ok = False
+        except urllib.error.HTTPError as exc:
+            print(f"[1 上传] 失败 HTTP {exc.code}: {exc.read()[:150]}")
+            ok = False
+
+        # 确认前：文件不应出现在 downloads 列表里
+        try:
+            _, body_list, _ = get(BASE + "/api/files")
+            names = [f.get("name") for f in
+                     json.loads(body_list.decode("utf-8")).get("files", [])
+                     if isinstance(f, dict)]
+            staged_only = not any(n and n == confirm_name for n in names)
+            print(f"[1 未确认] downloads 里还没有该文件 = {staged_only}（暂存区隔离 = {staged_only}）")
+            ok &= staged_only
+        except Exception as exc:
+            print(f"[1 未确认] 失败: {exc!r}")
+            ok = False
+
+        # 接收方确认 → 落盘
+        try:
+            conf = urllib.request.Request(
+                BASE + "/api/upload/confirm",
+                data=json.dumps({"request_id": request_id, "accept": True}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(conf, timeout=10) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+            print(f"[1 确认] HTTP {resp.status} -> 落盘 {result.get('landed')}")
+            if not result.get("landed"):
+                ok = False
+        except Exception as exc:
+            print(f"[1 确认] 失败: {exc!r}")
+            ok = False
 
     # --- 2 列表 ---
     names = []
@@ -177,7 +234,7 @@ def main():
         print("[2 列表] 失败: %r" % exc)
         ok = False
 
-    saved = next((n for n in names if n and n.startswith("fstest_upload")), None)
+    saved = next((n for n in names if n and n == confirm_name), None)
 
     # --- 3 下载并逐字节校验 ---
     if saved:
@@ -242,8 +299,9 @@ def main():
             print("[6 %s] 失败: %r" % (name, exc))
             ok = False
 
-    # --- 7 分块上传 + 断点续传 ---
-    # 模拟"传到一半断了"：先发前两个分片，查询状态，再补最后一片，拼接。
+    # --- 7 分块上传 + 断点续传 + 确认门禁 ---
+    # 模拟"传到一半断了"：报备 → 发前两个分片 → 查询状态 → 坏分片被拒 →
+    # 未确认时 commit 应被拒（403）→ 确认 → commit 拼接 → 逐字节校验。
     big_src = os.path.join(TMP, "fstest_big.bin")
     big_payload = os.urandom(5 * 1024 * 1024 + 12345)   # 5MB 多一点，凑出 3 片
     with open(big_src, "wb") as fh:
@@ -255,9 +313,25 @@ def main():
     chunk_size = 2 * 1024 * 1024
     total = math.ceil(len(big_payload) / chunk_size)
     session = uuid.uuid4().hex[:16]
-    ok7 = True
 
-    # 7a 前两个分片
+    # 7-pre 报备（分块通道同样要先报备，commit 时服务端查确认状态）
+    try:
+        req = urllib.request.Request(
+            BASE + "/api/upload/request",
+            data=json.dumps({"files": [{"name": "fstest_big.bin", "size": len(big_payload)}]}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            big_request_id = json.loads(resp.read().decode("utf-8"))["request_id"]
+        print(f"[7 报备] HTTP {resp.status}，request_id = {big_request_id[:12]}…")
+    except Exception as exc:
+        print(f"[7 报备] 失败: {exc!r}")
+        big_request_id = None
+
+    ok7 = big_request_id is not None
+
+    # 7a 前两个分片（带 request 字段）
     for index in (0, 1):
         lo, hi = index * chunk_size, min((index + 1) * chunk_size, len(big_payload))
         part_path = os.path.join(TMP, "fstest_part.bin")
@@ -266,7 +340,8 @@ def main():
         try:
             status, _ = post_form(
                 BASE + "/api/upload/chunk",
-                [("session", session), ("filename", "fstest_big.bin"),
+                [("session", session), ("request", big_request_id),
+                 ("filename", "fstest_big.bin"),
                  ("size", str(len(big_payload))), ("index", str(index)),
                  ("total", str(total))],
                 [("chunk", part_path)],
@@ -298,7 +373,8 @@ def main():
     try:
         post_form(
             BASE + "/api/upload/chunk",
-            [("session", session), ("filename", "fstest_big.bin"),
+            [("session", session), ("request", big_request_id),
+             ("filename", "fstest_big.bin"),
              ("size", str(len(big_payload))), ("index", "2"),
              ("total", str(total))],
             [("chunk", bad_part)],
@@ -311,14 +387,15 @@ def main():
         print(f"[7c 坏分片] 异常: {exc!r}")
         ok7 = False
 
-    # 7d 补最后一片 + 拼接
+    # 7d 补最后一片
     lo, hi = 2 * chunk_size, len(big_payload)
     with open(part_path, "wb") as fh:
         fh.write(big_payload[lo:hi])
     try:
         status, _ = post_form(
             BASE + "/api/upload/chunk",
-            [("session", session), ("filename", "fstest_big.bin"),
+            [("session", session), ("request", big_request_id),
+             ("filename", "fstest_big.bin"),
              ("size", str(len(big_payload))), ("index", "2"),
              ("total", str(total))],
             [("chunk", part_path)],
@@ -326,6 +403,38 @@ def main():
         print(f"[7d 末片] HTTP {status}")
         if status != 200:
             ok7 = False
+    except Exception as exc:
+        print(f"[7d 末片] 失败: {exc!r}")
+        ok7 = False
+
+    # 7e 未确认时 commit 必须被拒（confirm 门禁）
+    try:
+        status, resp = post_form(
+            BASE + "/api/upload/commit",
+            [("session", session), ("filename", "fstest_big.bin"),
+             ("size", str(len(big_payload))), ("total", str(total))],
+            [],
+        )
+        print(f"[7e 门禁] 未确认竟然 commit 成功 HTTP {status} —— 防护失效！")
+        ok7 = False
+    except urllib.error.HTTPError as exc:
+        gated = exc.code in (403, 409)
+        print(f"[7e 门禁] 未确认 commit 被拒 HTTP {exc.code}（符合预期 = {gated}）")
+        ok7 &= gated
+    except Exception as exc:
+        print(f"[7e 门禁] 异常: {exc!r}")
+        ok7 = False
+
+    # 7f 接收方确认 → commit 放行 → 逐字节校验
+    try:
+        conf = urllib.request.Request(
+            BASE + "/api/upload/confirm",
+            data=json.dumps({"request_id": big_request_id, "accept": True}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(conf, timeout=10) as resp:
+            print(f"[7f 确认] HTTP {resp.status}")
         status, resp = post_form(
             BASE + "/api/upload/commit",
             [("session", session), ("filename", "fstest_big.bin"),
@@ -333,14 +442,13 @@ def main():
             [],
         )
         data = json.loads(resp.decode("utf-8"))
-        print(f"[7d 拼接] HTTP {status} -> {json.dumps(data, ensure_ascii=False)[:120]}")
+        print(f"[7f 拼接] HTTP {status} -> {json.dumps(data, ensure_ascii=False)[:120]}")
         if status != 200:
             ok7 = False
     except Exception as exc:
-        print(f"[7d 拼接] 失败: {exc!r}")
+        print(f"[7f 拼接] 失败: {exc!r}")
         ok7 = False
 
-    # 7e 拼接结果逐字节校验 + 会话目录已清理
     try:
         names = [f.get("name") for f in
                  json.loads(get(BASE + "/api/files")[1].decode("utf-8")).get("files", [])
@@ -349,13 +457,13 @@ def main():
         if saved:
             status, body, _ = get(BASE + "/download/" + urllib.parse.quote(saved))
             same = body == big_payload
-            print(f"[7e 校验] 下载 {saved}，{len(body)} 字节，与原件逐字节一致 = {same}")
+            print(f"[7g 校验] 下载 {saved}，{len(body)} 字节，与原件逐字节一致 = {same}")
             ok7 &= same
         else:
-            print("[7e 校验] 列表里没找到 fstest_big.bin")
+            print("[7g 校验] 列表里没找到 fstest_big.bin")
             ok7 = False
     except Exception as exc:
-        print(f"[7e 校验] 失败: {exc!r}")
+        print(f"[7g 校验] 失败: {exc!r}")
         ok7 = False
 
     # 会话目录应已被 commit 清掉
@@ -364,9 +472,58 @@ def main():
                                ".uploads")
     if os.path.isdir(uploads_dir):
         leftovers = [d for d in os.listdir(uploads_dir) if d.startswith(session)]
-    print(f"[7f 清理] .uploads 残留会话 = {leftovers or '无'}")
+    print(f"[7h 清理] .uploads 残留会话 = {leftovers or '无'}")
     ok7 &= not leftovers
     ok &= ok7
+
+    # --- 8 无报备直接上传必须被拒 ---
+    body8, ctype8 = _multipart_form(
+        [], [("files", src)]
+    )
+    try:
+        status, _ = post_raw(BASE + "/api/upload", body8, ctype8)
+        gated = status == 400
+        print(f"[8 无报备] 返回 HTTP {status}（被拒 = {gated}，符合预期）")
+        ok &= gated
+    except Exception as exc:
+        print(f"[8 无报备] 异常: {exc!r}")
+        ok = False
+
+    # --- 9 拒绝流程：报备 → 上传 → 拒绝 → 不落盘、暂存清空 ---
+    try:
+        req = urllib.request.Request(
+            BASE + "/api/upload/request",
+            data=json.dumps({"files": [{"name": "fstest_reject.bin", "size": 4321}]}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            rid = json.loads(resp.read().decode("utf-8"))["request_id"]
+        # 造一个 4321 字节的文件（先写文件再拼 body，顺序别反）
+        with open(os.path.join(TMP, "fstest_reject_src.bin"), "wb") as fh:
+            fh.write(b"R" * 4321)
+        body9, ctype9 = _multipart_form(
+            [("request", rid)], [("files", os.path.join(TMP, "fstest_reject_src.bin"))]
+        )
+        status9, _ = post_raw(BASE + "/api/upload", body9, ctype9)
+        conf = urllib.request.Request(
+            BASE + "/api/upload/confirm",
+            data=json.dumps({"request_id": rid, "accept": False}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(conf, timeout=10) as resp:
+            rejected = json.loads(resp.read().decode("utf-8")).get("rejected")
+        names = [f.get("name") for f in
+                 json.loads(get(BASE + "/api/files")[1].decode("utf-8")).get("files", [])
+                 if isinstance(f, dict)]
+        discarded = not any(n and n.startswith("fstest_reject") for n in names)
+        print(f"[9 拒绝] 上传 HTTP {status9}，拒签结果 = {rejected}，"
+              f"downloads 里没有该文件 = {discarded}")
+        ok &= status9 == 200 and rejected and discarded
+    except Exception as exc:
+        print(f"[9 拒绝] 失败: {exc!r}")
+        ok = False
 
     print()
     print("=" * 44)

@@ -22,14 +22,14 @@ mod netinfo;
 mod filenames;
 mod api;
 mod chunked;
+mod confirm;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
-    extract::State,
-    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -144,6 +144,7 @@ struct AppState {
 
 pub fn build_router(port: u16) -> Router {
     sweep_stale_sessions();
+    confirm::sweep_stale_pending();
     // axum 的 Multipart 提取器默认把请求体限到 2MB。分片通道的单请求 =
     // 表单字段 + ≤2MB 分片，单发通道按前端契约 <8MB，路由级放宽到 16MB。
     let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
@@ -156,6 +157,9 @@ pub fn build_router(port: u16) -> Router {
         .route("/api/upload/chunk", post(chunked::upload_chunk).layer(big_body))
         .route("/api/upload/status", get(chunked::upload_status))
         .route("/api/upload/commit", post(chunked::upload_commit))
+        .route("/api/upload/request", post(confirm::upload_request))
+        .route("/api/upload/requests", get(confirm::list_requests))
+        .route("/api/upload/confirm", post(confirm::confirm))
         .route("/download/{filename}", get(api::download))
         .with_state(AppState {
             dir: Arc::new(download_dir()),
@@ -206,6 +210,9 @@ fn build_router_with_dir(dir: PathBuf) -> Router {
         .route("/api/upload/chunk", post(chunked::upload_chunk).layer(big_body))
         .route("/api/upload/status", get(chunked::upload_status))
         .route("/api/upload/commit", post(chunked::upload_commit))
+        .route("/api/upload/request", post(confirm::upload_request))
+        .route("/api/upload/requests", get(confirm::list_requests))
+        .route("/api/upload/confirm", post(confirm::confirm))
         .route("/download/{filename}", get(api::download))
         .with_state(AppState { dir: Arc::new(dir), port: 8765 })
 }

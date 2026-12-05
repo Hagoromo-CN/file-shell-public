@@ -433,6 +433,61 @@ main {
 .addr-row { cursor: pointer; }
 .addr-row:hover { border-color: var(--accent); }
 
+/* ---- 接收确认横幅 ---- */
+.pending-box {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  background: linear-gradient(135deg, rgba(240, 180, 41, 0.12), rgba(240, 180, 41, 0.04));
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: pending-in 0.25s ease;
+}
+
+@keyframes pending-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.pending-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pending-icon { font-size: 22px; }
+
+.pending-title { display: flex; flex-direction: column; min-width: 0; }
+
+.pending-names {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+/* ---- 完成 toast ---- */
+.done-toast {
+  margin-top: 12px;
+  padding: 12px 16px;
+  background: rgba(67, 201, 138, 0.12);
+  border: 1px solid var(--ok);
+  border-radius: 10px;
+  color: var(--ok);
+  font-size: 14px;
+  text-align: center;
+  animation: pending-in 0.25s ease;
+}
+
 /* ---- 窄屏适配 ---- */
 @media (max-width: 480px) {
   main { padding: 14px 12px 32px; gap: 14px; }
