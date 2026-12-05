@@ -127,19 +127,32 @@ tools/
 downloads/        收到的文件（运行时生成，不入库）
 ```
 
+## 分发（即装即用）
+
+- **安装包**（推荐）：`npx tauri build` 后生成 NSIS 安装器
+  `app/src-tauri/target/release/bundle/nsis/FileShell_0.12.0_x64-setup.exe`——
+  双击安装，中英文语言选择，自动静默下载 WebView2 运行时，
+  数据落 `%APPDATA%\FileShell`（卸载不丢数据）
+- **免安装版**：直接拷贝 `server/target/release/file-shell.exe`（命令行版）
+  或 `app/src-tauri/target/release/file-shell-app.exe`（窗口版）
+- **命令行版**：`start.bat` / `start.sh`（首跑自动编译后端）
+
 ## 开发
 
 ```bash
 cd server
 cargo build            # debug 构建
 cargo test             # 单元测试（文件名安全等）
-cargo build --release  # 发布构建
+cargo build --release  # 发布构建（2.4MB，单一二进制）
 
 # Tauri 桌面壳（单进程：后端 + 窗口）
 cd app/src-tauri && cargo run
 
-python tools/selftest.py          # 对运行中的服务跑九项自测
-python tools/selftest.py 49045    # 指定端口
+# 打包安装器（首次要 release 编译，约 10 分钟）
+cd app/src-tauri && npx tauri build
+
+python tools/selftest.py          # 对运行中的服务跑十二项自测
+python tools/selftest.py 49045     # 指定端口
 ```
 
 二维码编码器经四层交叉验证（结构检查 → Reed-Solomon syndrome → 文本回读 → 与 `qrcode` 参考库逐模块比对），12/12 用例一致。

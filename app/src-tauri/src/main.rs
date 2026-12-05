@@ -44,18 +44,37 @@ fn main() {
         .unwrap()
         .to_path_buf();
 
-    // WebView2 用户数据目录重定向到项目内（C 盘零残留）——必须在 WebView
-    // 初始化之前设置环境变量，所以放在开窗之前
-    let app_data = project_root.join(".app-data");
-    let _ = std::fs::create_dir_all(&app_data);
-    std::env::set_var(
-        "WEBVIEW2_USER_DATA_FOLDER",
-        app_data.to_str().unwrap(),
-    );
+    // 数据目录策略：
+    //   debug 构建（开发）→ 项目内 downloads / .app-data（源码树，方便）
+    //   release 构建（安装包）→ 用户数据目录 %APPDATA%\FileShell
+    //     （安装目录只读，不能往里写用户数据；也实现"卸载不丢数据"）
+    let (downloads_dir, app_data_dir) = if cfg!(debug_assertions) {
+        (project_root.join("downloads"), project_root.join(".app-data"))
+    } else {
+        // 命名空间到 FileShell 子目录，避免和别的应用的 Roaming 数据混在一起
+        let base = std::env::var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| project_root.join(".app-data"));
+        (
+            base.join("FileShell").join("downloads"),
+            base.join("FileShell").join("appdata"),
+        )
+    };
 
-    // 收到的文件存项目下 downloads（打包后目录只读时改用用户数据目录）
-    // ——与 CLI 版共用同一个目录，两边看到的文件列表一致
-    std::env::set_var("FILE_SHELL_DIR", project_root.join("downloads"));
+    // WebView2 用户数据目录重定向到项目/用户目录（C 盘零残留规则，
+    // release 下是 %LOCALAPPDATA%\FileShell\webview）
+    let webview_dir = if cfg!(debug_assertions) {
+        app_data_dir.join("webview")
+    } else {
+        std::env::var("LOCALAPPDATA")
+            .map(|p| PathBuf::from(p).join("FileShell").join("webview"))
+            .unwrap_or_else(|_| app_data_dir.join("webview"))
+    };
+    let _ = std::fs::create_dir_all(&webview_dir);
+    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", webview_dir.to_str().unwrap());
+
+    // 收到的文件目录（后端读 FILE_SHELL_DIR）
+    std::env::set_var("FILE_SHELL_DIR", &downloads_dir);
 
     let port = find_free_port();
 
