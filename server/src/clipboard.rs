@@ -11,11 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{api_error};
 
 fn clipboard_file() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join(".server-state")
-        .join("clipboard.json")
+    crate::runtime_dir().join(".server-state").join("clipboard.json")
 }
 
 #[derive(Serialize, Deserialize)]

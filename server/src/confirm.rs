@@ -22,13 +22,9 @@ use serde::{Deserialize, Serialize};
 use crate::filenames::{safe_name, unique_path};
 use crate::{api_error, AppState};
 
-/// 暂存根目录：项目下 .uploads/_pending
+/// 暂存根目录：运行时目录下 .uploads/_pending
 fn pending_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join(".uploads")
-        .join("_pending")
+    crate::runtime_dir().join(".uploads").join("_pending")
 }
 
 /// request_id 只允许 UUID 风格字符（十六进制 + 连字符），防路径穿越。
