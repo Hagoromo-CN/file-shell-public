@@ -56,14 +56,22 @@ pub fn safe_name(raw: &str) -> String {
     }
 }
 
-/// 词法归一化路径：去掉 "." 段（保留盘符/根组件，否则路径会变成
-/// 相对路径，按进程 CWD 解析 —— 这是个真实踩过的 bug）。
+/// 词法归一化路径：去掉 "." 段，保留盘符/根组件，否则路径会变成
+/// 相对路径，按进程 CWD 解析 —— 这是个真实踩过的 bug。
+///
+/// Windows 上必须保留 Prefix（H: 盘符）：components() 产出
+/// [Prefix(H:), RootDir, Normal...]，只留 RootDir+Normal 会把盘符丢掉，
+/// "\Folder\file" 变成"当前盘符的根下找 Folder" —— CWD 盘符是 D: 时，
+/// 编译期烘焙的 H:\ 路径全解析到 D:\ 下，静态资源/下载目录全部 404
+///（用户从 D 盘安装目录双击启动必现，表现为白屏 + 无交互）。
 fn normalize(path: &std::path::Path) -> std::path::PathBuf {
     path.components()
         .filter(|c| {
             matches!(
                 c,
-                std::path::Component::RootDir | std::path::Component::Normal(_)
+                std::path::Component::Prefix(_)
+                    | std::path::Component::RootDir
+                    | std::path::Component::Normal(_)
             )
         })
         .collect()
@@ -174,5 +182,26 @@ mod tests {
         let nfc = "文档测试é.txt";
         assert_ne!(nfd, nfc, "测试输入本身得是 NFD 才有意义");
         assert_eq!(safe_name(&nfd), nfc);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_keeps_drive_prefix() {
+        // 回归测试：Windows 上丢掉盘符会让路径按进程 CWD 的盘符解析，
+        // 从其他盘启动时静态资源/下载目录全部失效（白屏 bug）。
+        let p = std::path::Path::new("H:\\File_Shell\\server\\static\\app.css");
+        let norm = normalize(p);
+        assert!(norm.starts_with("H:\\"), "盘符必须保留，实际：{}", norm.display());
+        assert!(norm.ends_with("app.css"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_inside_works_across_drives() {
+        // 从 D 盘目录启动（CWD 盘符 D:）时，resolve_inside 仍要指向
+        // 编译期烘焙的 H: 路径，不能跟着 CWD 跑。
+        let dir = std::path::Path::new("H:\\File_Shell\\server\\static");
+        let resolved = resolve_inside(dir, "app.css").unwrap();
+        assert!(resolved.starts_with("H:\\"));
     }
 }
