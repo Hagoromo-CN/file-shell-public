@@ -2,6 +2,9 @@
 server/target/
 app/src-tauri/target/
 
+# ---- Tauri è‡ªåŠ¨ç”Ÿæˆï¼ˆtauri-build äº§ç‰©ï¼Œä¸å…¥åº“ï¼‰----
+app/src-tauri/gen/
+
 # ---- Node / Electron ----
 node_modules/
 .electron-data/
@@ -30,9 +33,8 @@ desktop.ini
 .idea/
 *.swp
 
-# ---- ·şÎñ¶ËÔËĞĞÊ±×´Ì¬£¨PIN¡¢¼ôÌù°å»º´æ£¬²»Èë¿â£©----
+# ---- æœåŠ¡ç«¯è¿è¡Œæ—¶çŠ¶æ€ï¼ˆPINã€å‰ªè´´æ¿ç¼“å­˜ï¼Œä¸å…¥åº“ï¼‰----
 .server-state/
 
-# ---- °²×°Æ÷¹¤¾ß£¨±àÒë¹¤¾ßÁ´£¬²»Èë¿â£©----
+# ---- å®‰è£…å™¨å·¥å…·ï¼ˆç¼–è¯‘å·¥å…·é“¾ï¼Œä¸å…¥åº“ï¼‰----
 app/src-tauri/rustup-init.exe
-app/src-tauri/installer/src/
