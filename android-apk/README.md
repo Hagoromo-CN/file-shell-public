@@ -9,8 +9,31 @@ Tauri v2 原生 Android APK 路线：**一个 APK 文件装完即用**，不需�
 - `gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab`
   —— AAB（16.7MB，Google Play 上架用）
 
-产物已拷一份到本目录：`FileShell_0.12.4_universal.apk`（未签名——
-安卓 7+ 装未签名 APK 需"允许未知来源"或用正式 keystore 签名后分发）。
+产物已拷一份到本目录：`FileShell_0.12.4_universal.apk`（**已签名**——
+自签 keystore，CN=File Shell；签名流程见下）。
+
+## 签名流程（Tauri 构建出的是 unsigned APK，手机装不上）
+
+```powershell
+# 1. 生成 keystore（一次性，已存在就跳过）
+keytool -genkey -v -keystore fileshell.keystore -alias fileshell `
+  -keyalg RSA -keysize 2048 -validity 10000 `
+  -storepass fileshell -keypass fileshell `
+  -dname "CN=File Shell, OU=Dev, O=FileShell, L=NA, ST=NA, C=CN"
+
+# 2. zipalign（4 字节对齐，apksigner 要求）
+zipalign -p -f 4 app-universal-release-unsigned.apk aligned.apk
+
+# 3. 签名
+apksigner sign --ks fileshell.keystore --ks-key-alias fileshell `
+  --ks-pass pass:fileshell --out FileShell_0.12.4_signed.apk aligned.apk
+
+# 4. 验证
+apksigner verify --print-certs FileShell_0.12.4_signed.apk
+```
+
+keystore 备份在 `H:\File_Shell\.apk-sign\fileshell.keystore`（密码 `fileshell`），
+重新构建后按上面四步签名即可。正式分发建议换正式购买的证书。
 
 ## 如何重新构建
 
