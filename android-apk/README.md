@@ -35,6 +35,25 @@ apksigner verify --print-certs FileShell_0.12.4_signed.apk
 keystore 备份在 `H:\File_Shell\.apk-sign\fileshell.keystore`（密码 `fileshell`），
 重新构建后按上面四步签名即可。正式分发建议换正式购买的证书。
 
+## 明文 HTTP 修复（ERR_CLEARTEXT_NOT_PERMITTED）
+
+release 构建默认禁止明文 HTTP（debug 才放行）——WebView 壳加载
+`http://127.0.0.1:<port>` 会被系统拦截，页面报"网页无法打开：
+net::ERR_CLEARTEXT_NOT_PERMITTED"。
+
+修复：`gen/android/app/build.gradle.kts` 的 release 块加
+
+```kotlin
+manifestPlaceholders["usesCleartextTraffic"] = "true"
+```
+
+gen/android 是 init 生成的（gitignore），重新 init 会覆盖手工修改——
+用本目录的 `apply-android-fixes.ps1` 重新打补丁：
+
+```powershell
+powershell -File android-apk/apply-android-fixes.ps1
+```
+
 ## 如何重新构建
 
 前置工具链（一次性，约 4GB，全部放项目目录、C 盘零残留）：
@@ -54,6 +73,7 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $env:ANDROID_NDK_HOME = 'H:\File_Shell\.android-sdk\ndk\27.2.12479018'
 $env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
 npx tauri android init   # 首次：生成 gen/android 工程
+powershell -File ../android-apk/apply-android-fixes.ps1   # 打明文 HTTP 补丁
 npx tauri android build # 产出 APK
 ```
 
