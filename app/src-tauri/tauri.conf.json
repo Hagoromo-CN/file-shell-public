@@ -21,7 +21,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese"],
+        "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": true
       },
       "webviewInstallMode": {
