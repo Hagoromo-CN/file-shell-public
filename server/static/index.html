@@ -40,7 +40,10 @@
         <input id="pinInput" type="password" inputmode="numeric" maxlength="6"
                autocomplete="off" placeholder="••••••">
         <p id="pinError" class="pin-error" hidden></p>
-        <button id="pinSubmit" class="btn primary">进入</button>
+        <div class="pin-actions">
+          <button id="pinBack" class="btn ghost">返回</button>
+          <button id="pinSubmit" class="btn primary">进入</button>
+        </div>
       </div>
     </div>
 
@@ -52,6 +55,7 @@
         <p class="sub" id="hostLabel">正在获取本机信息…</p>
       </div>
     </div>
+    <button id="switchRoleBtn" class="btn ghost small">切换角色</button>
   </header>
 
   <main>

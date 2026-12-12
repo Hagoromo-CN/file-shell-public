@@ -56,10 +56,12 @@ const dom = {
   pinInput:    $('pinInput'),
   pinError:    $('pinError'),
   pinSubmit:   $('pinSubmit'),
+  pinBack:     $('pinBack'),
   pinDisplay:  $('pinDisplay'),
   roleOverlay: $('roleOverlay'),
   roleServer:  $('roleServer'),
   roleReceiver:$('roleReceiver'),
+  switchRoleBtn: $('switchRoleBtn'),
 };
 
 // ---------------------------------------------------------------- 小工具
@@ -209,6 +211,27 @@ async function submitPin() {
     dom.pinError.textContent = '网络错误，请重试';
     dom.pinError.hidden = false;
   }
+}
+
+/**
+ * 返回角色选择层（PIN 弹层的"返回"、主界面的"切换角色"共用）。
+ * 清掉已存的 PIN（下次进来要重新输入），停掉主界面轮询，
+ * 重新走一遍"角色 → PIN"流程。
+ */
+function backToRoleSelection() {
+  sessionStorage.removeItem('fs_pin');
+  stopApp();
+  dom.pinOverlay.hidden = true;
+  dom.roleOverlay.hidden = false;
+  dom.pinInput.value = '';
+  dom.pinError.hidden = true;
+}
+
+/** 停掉主界面的轮询定时器（切换角色时避免 setInterval 叠加） */
+let appTimers = [];
+function stopApp() {
+  appTimers.forEach(clearInterval);
+  appTimers = [];
 }
 
 // ---------------------------------------------------------------- 本机信息
@@ -1016,6 +1039,10 @@ function bindEvents() {
   dom.pinInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') submitPin();
   });
+  // PIN 弹层"返回"：退回角色选择
+  dom.pinBack.addEventListener('click', backToRoleSelection);
+  // 主界面"切换角色"：回到角色选择重新走流程
+  dom.switchRoleBtn.addEventListener('click', backToRoleSelection);
 
   // 角色选择：服务器端 / 接收端
   dom.roleServer.addEventListener('click', selectServerRole);
@@ -1041,17 +1068,18 @@ bindEvents();
 renderQueue();
 
 function startApp() {
+  stopApp();   // 防止重复进入时轮询叠加
   loadInfo();
   loadFiles();
   pollPending();
   pollClipboard();
   // 每 5 秒轮询一次待确认请求（比文件列表的 8 秒勤一点，确认要尽快看到）
-  setInterval(pollPending, 5000);
-  setInterval(pollClipboard, 5000);
+  appTimers.push(setInterval(pollPending, 5000));
+  appTimers.push(setInterval(pollClipboard, 5000));
   // 每 8 秒轮询一次文件列表。
   // 更优雅的做法是 WebSocket 推送，但 MVP 阶段轮询足够，
   // 而且代码量少一个数量级，出问题时也好排查。
-  setInterval(loadFiles, 8000);
+  appTimers.push(setInterval(loadFiles, 8000));
 }
 
 // 先显示角色选择，用户选完角色后再进入对应流程

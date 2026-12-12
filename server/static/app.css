@@ -60,6 +60,10 @@ body {
   padding: 20px 20px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .brand {
@@ -573,6 +577,14 @@ main {
   color: var(--err);
   font-size: 13px;
 }
+
+/* PIN 弹层按钮行：返回 + 进入 并排 */
+.pin-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.pin-actions .btn { flex: 1; }
 
 .pin-note {
   color: var(--muted);
