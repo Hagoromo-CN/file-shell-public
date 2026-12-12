@@ -28,6 +28,10 @@
         "type": "downloadBootstrapper",
         "silent": true
       }
+    },
+    "android": {
+      "minSdkVersion": 24,
+      "autoIncrementVersionCode": true
     }
   }
 }

@@ -10,6 +10,8 @@
     "server": "server/target/release/file-shell.exe",
     "desktop": "electron .",
     "desktop:tauri": "cd app/src-tauri && cargo run",
+    "tauri": "npx tauri",
+    "android:build": "cd app/src-tauri && npx tauri android build",
     "start": "concurrently -k -n SERVER,DESKTOP -c blue,green \"npm run server\" \"npm run desktop\"",
     "dist": "electron-builder"
   },

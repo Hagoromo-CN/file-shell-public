@@ -4,6 +4,12 @@ version = "0.12.4"
 edition = "2021"
 description = "File Shell Tauri 桌面壳（链 file-shell 库，单进程）"
 
+# Tauri 移动端（Android/iOS）要求 [lib] 目标：移动端工程链的是库，
+# 不是 bin。桌面端仍走 main.rs bin 目标，两不耽误。
+[lib]
+name = "file_shell_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
