@@ -100,10 +100,10 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 
 ## 📦 安装与分发
 
-- **安装包（推荐）**：`npx tauri build` 生成 NSIS 安装器
-  `app/src-tauri/target/release/bundle/nsis/FileShell_1.0.0_x64-setup.exe`——
-  双击安装，中英文语言选择，自动静默下载 WebView2 运行时，
-  数据落 `%APPDATA%\FileShell`，卸载不丢数据。秒装，无需网络
+- **安装包（推荐）**：从 [Releases](https://github.com/Hagoromo-CN/file-shell-public/releases/latest)
+  下载 `FileShell_1.0.0_x64-setup.exe`——双击安装，中英文语言选择，
+  自动静默下载 WebView2 运行时，数据落 `%APPDATA%\FileShell`，卸载不丢数据。
+  秒装，无需网络
 - **源码编译安装器**（备选）：`app/src-tauri/installer/一键安装.bat`——
   双击自动安装 Rust 工具链 + 编译 + 安装。适合需要自定义编译的场景
   （需联网下载 Rust 工具链 ~150MB，首次约 10-15 分钟）
@@ -290,10 +290,10 @@ All endpoints except `/api/info` & `/api/pin` require the `x-pin` header.
 
 ## 📦 Installation & Distribution
 
-- **🧑‍💻 Installer (recommended)** — run `npx tauri build` to produce
-  `FileShell_1.0.0_x64-setup.exe`: double-click, language selector (中文/English),
-  WebView2 runtime auto-installed silently, data lands in `%APPDATA%\FileShell`
-  (survives uninstall)
+- **🧑‍💻 Installer (recommended)** — Download `FileShell_1.0.0_x64-setup.exe`
+  from [Releases](https://github.com/Hagoromo-CN/file-shell-public/releases/latest):
+  double-click, language selector (中文/English), WebView2 runtime auto-installed silently,
+  data lands in `%APPDATA%\FileShell` (survives uninstall). No network needed at install time.
 - **🚀 Portable** — copy `server/target/release/file-shell.exe` (CLI) or
   `app/src-tauri/target/release/file-shell-app.exe` (windowed). Done.
 - **⌨️ CLI** — `start.bat` (Windows) / `start.sh` (macOS / Linux);
