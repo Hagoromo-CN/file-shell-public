@@ -618,3 +618,13 @@ main {
   .addr-row { flex-wrap: wrap; }
   .addr-url { flex-basis: 100%; }
 }
+
+/*
+ * hidden 属性必须始终生效！
+ * 类规则里的 display:flex / display:grid 会覆盖浏览器默认样式里的
+ * [hidden] { display:none }（作者样式优先级高于 UA 样式），导致带
+ * hidden 的弹层/区块从启动就显示 —— pinOverlay（display:flex）
+ * 盖住角色选择弹层就是这个坑，表现为"程序一启动就直接要 PIN"。
+ * !important 压过一切 display 声明，含媒体查询里的。
+ */
+[hidden] { display: none !important; }
