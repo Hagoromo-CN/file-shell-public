@@ -488,6 +488,49 @@ main {
   animation: pending-in 0.25s ease;
 }
 
+/* ---- 角色选择按钮 ---- */
+.role-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.role-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 20px 16px;
+  border-radius: var(--radius);
+  border: 2px solid var(--line);
+  background: var(--card-2);
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.1s;
+}
+
+.role-btn:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+.role-btn:active {
+  transform: translateY(0);
+}
+
+.role-icon {
+  font-size: 32px;
+}
+
+.role-label {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.role-desc {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* ---- PIN 输入弹层 ---- */
 .pin-overlay {
   position: fixed;

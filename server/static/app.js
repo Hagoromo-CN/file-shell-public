@@ -57,6 +57,9 @@ const dom = {
   pinError:    $('pinError'),
   pinSubmit:   $('pinSubmit'),
   pinDisplay:  $('pinDisplay'),
+  roleOverlay: $('roleOverlay'),
+  roleServer:  $('roleServer'),
+  roleReceiver:$('roleReceiver'),
 };
 
 // ---------------------------------------------------------------- 小工具
@@ -139,23 +142,43 @@ async function fsFetch(url, options) {
  *   3. 没有就弹输入层。
  */
 async function initPin() {
-  let pin = '';
+  // 第一步：显示角色选择弹层
+  dom.roleOverlay.hidden = false;
+  // 预取 PIN 显示用（服务器端角色需要显示给对端）
   try {
     const res = await fetch('/api/pin');
-    if (res.ok) pin = (await res.json()).pin || '';
-  } catch { /* 拿不到就当空 */ }
-  dom.pinDisplay.textContent = pin || '（服务端未提供）';
+    if (res.ok) {
+      const pin = (await res.json()).pin || '';
+      dom.pinDisplay.textContent = pin || '（服务端未提供）';
+    }
+  } catch { /* 忽略 */ }
+}
 
+/** 用户选了服务器端：跳过 PIN，直接进主界面 */
+function selectServerRole() {
+  dom.roleOverlay.hidden = true;
+  // 服务器端不需要 PIN（它是 PIN 的提供方，不是验证方）
+  // 直接加载主界面
+  startApp();
+}
+
+/** 用户选了接收端：显示 PIN 输入弹层 */
+function selectReceiverRole() {
+  dom.roleOverlay.hidden = true;
+  // 检查是否有已存的 PIN（静默验证）
   const stored = currentPin();
   if (stored) {
     // 静默验证
-    try {
-      const res = await fsFetch('/api/files');
-      if (res.ok) return;   // PIN 有效，直接用
-    } catch { /* fallthrough 重新输入 */ }
-    try { sessionStorage.removeItem('fs_pin'); } catch { /* 忽略 */ }
+    fsFetch('/api/files').then((res) => {
+      if (res.ok) {
+        startApp();   // PIN 有效，直接进
+      } else {
+        showPinOverlay();  // PIN 失效，重新输入
+      }
+    }).catch(() => showPinOverlay());
+  } else {
+    showPinOverlay();
   }
-  showPinOverlay();
 }
 
 function showPinOverlay() {
@@ -994,6 +1017,10 @@ function bindEvents() {
     if (event.key === 'Enter') submitPin();
   });
 
+  // 角色选择：服务器端 / 接收端
+  dom.roleServer.addEventListener('click', selectServerRole);
+  dom.roleReceiver.addEventListener('click', selectReceiverRole);
+
   // 页面从后台切回来时刷新列表——对方刚传完文件，
   // 用户切回这个标签页就该看到新文件，而不是旧数据。
   document.addEventListener('visibilitychange', () => {
@@ -1027,5 +1054,5 @@ function startApp() {
   setInterval(loadFiles, 8000);
 }
 
-// 先过 PIN 门禁（已验证或用户输入完成），再加载主界面
-initPin().finally(startApp);
+// 先显示角色选择，用户选完角色后再进入对应流程
+initPin();

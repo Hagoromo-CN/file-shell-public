@@ -12,8 +12,28 @@
 </head>
 <body>
 
-    <!-- PIN 输入弹层：首次访问或 PIN 失效时出现 -->
-    <div id="pinOverlay" class="pin-overlay">
+    <!-- 角色选择弹层：先选服务器端还是接收端 -->
+    <div id="roleOverlay" class="pin-overlay">
+      <div class="pin-card">
+        <h2>📁 File Shell</h2>
+        <p class="hint">选择你的角色</p>
+        <div class="role-buttons">
+          <button id="roleServer" class="btn primary role-btn">
+            <span class="role-icon">🖥️</span>
+            <span class="role-label">服务器端</span>
+            <span class="role-desc">开热点，提供文件共享</span>
+          </button>
+          <button id="roleReceiver" class="btn ghost role-btn">
+            <span class="role-icon">📱</span>
+            <span class="role-label">接收端</span>
+            <span class="role-desc">连热点，接收文件</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- PIN 输入弹层：选完角色后出现 -->
+    <div id="pinOverlay" class="pin-overlay" hidden>
       <div class="pin-card">
         <h2>🔒 输入服务器 PIN</h2>
         <p class="hint">向提供此地址的设备要 6 位 PIN</p>

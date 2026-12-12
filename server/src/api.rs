@@ -61,7 +61,11 @@ pub async fn static_files(State(_state): State<AppState>, UrlPath(path): UrlPath
     if !target.is_file() {
         return api_error(StatusCode::NOT_FOUND, "资源不存在").into_response();
     }
-    let media = mime_guess::from_path(&target).first_or_octet_stream().essence_str().to_string();
+    // CSS/JS 必须带 charset=utf-8，否则 WebView2 可能误解码导致样式失效
+    let mut media = mime_guess::from_path(&target).first_or_octet_stream().essence_str().to_string();
+    if media == "text/css" || media == "text/javascript" || media == "text/html" {
+        media = format!("{media}; charset=utf-8");
+    }
     match std::fs::read(&target) {
         Ok(bytes) => {
             let mut hdrs = headers(vec![("Content-Type", media.clone())]);
