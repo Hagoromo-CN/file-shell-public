@@ -35,7 +35,16 @@ fn static_dir() -> PathBuf {
 pub async fn index(State(_state): State<AppState>) -> Response {
     let page = static_dir().join("index.html");
     match std::fs::read_to_string(&page) {
-        Ok(text) => text.into_response(),
+        Ok(text) => {
+            // 关键：必须显式设置 Content-Type 为 text/html。
+            // axum 对 String 默认返回 text/plain，浏览器会把 HTML 当纯文本显示。
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("text/html; charset=utf-8"),
+            );
+            (axum::http::StatusCode::OK, headers, text).into_response()
+        }
         Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "页面文件缺失：server/static/index.html").into_response(),
     }
 }
