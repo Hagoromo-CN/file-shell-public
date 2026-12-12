@@ -41,3 +41,9 @@ desktop.ini
 
 # ---- 安装器工具（编译工具链，不入库）----
 app/src-tauri/rustup-init.exe
+
+# ---- Android NDK（交叉编译工具链，745MB，不入库）----
+.android-ndk/
+
+# ---- 安卓版预构建二进制（47MB，不入库）----
+termux/prebuilt/
