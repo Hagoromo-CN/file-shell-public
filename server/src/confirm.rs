@@ -94,7 +94,10 @@ pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<Req
     let id = simple_request_id();
     let dir = pending_dir(&id)?;
     std::fs::create_dir_all(&dir)
-        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建暂存目录失败：{e}")))?;
+        .map_err(|e| {
+            crate::logger::log_error("confirm::upload_request", &format!("创建暂存目录失败：{e}"));
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建暂存目录失败：{e}"))
+        })?;
 
     let manifest = Manifest {
         id: id.clone(),
@@ -104,7 +107,10 @@ pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<Req
         created: now_secs(),
     };
     std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap())
-        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写清单失败：{e}")))?;
+        .map_err(|e| {
+            crate::logger::log_error("confirm::upload_request", &format!("写清单失败：{e}"));
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写清单失败：{e}"))
+        })?;
 
     Ok(Json(serde_json::json!({ "request_id": id })))
 }

@@ -33,6 +33,9 @@ desktop.ini
 .idea/
 *.swp
 
+# ---- 日志文件（运行时生成，不入库）----
+.logs/
+
 # ---- 服务端运行时状态（PIN、剪贴板缓存，不入库）----
 .server-state/
 

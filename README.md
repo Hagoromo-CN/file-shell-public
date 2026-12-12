@@ -1,7 +1,7 @@
 # File Shell 📁
 
-**局域网跨设备文件互传工具** · `v0.10.2` (preview)
-**Cross-Device File Transfer over LAN** · `v0.10.2` (preview)
+**局域网跨设备文件互传工具** · `v0.11.0` (preview)
+**Cross-Device File Transfer over LAN** · `v0.11.0` (preview)
 
 > 本文档为中文版；英文版见下方 [English](#english) 章节。
 
@@ -44,6 +44,8 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 - 🌊 **流式 I/O**：上传、下载、拼接全程分块处理，4GB 文件内存占用恒定
 - 🏠 **纯本地资源**：CSS / JS / 二维码 / 哈希全部本地生成，无 CDN 依赖，
   热点无外网场景可用
+- 📝 **结构化日志**：HTTP 请求（method / path / status / 耗时）、错误、
+  调试日志落盘到 `.logs/`；设 `FILE_SHELL_DEBUG=1` 开启详细模式
 
 ## 🏛️ 架构
 
@@ -234,6 +236,7 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
 - 🔔 **Completion notifications** — in-app toast + system notification (auto-fallback) + title flashing in background
 - 🌊 **Streaming I/O** — upload / download / stitch all chunked; a 4GB file uses ~1MB of memory
 - 🏠 **100% local assets** — CSS / JS / QR / hashing all local; works with zero internet (hotspot scenarios)
+- 📝 **Structured logging** — HTTP requests (method / path / status / latency), errors, and debug logs to `.logs/`; set `FILE_SHELL_DEBUG=1` for verbose mode
 
 ## 🏛️ Architecture
 

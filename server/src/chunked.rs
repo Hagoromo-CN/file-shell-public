@@ -190,7 +190,10 @@ async fn save_part(
 
     let sdir = session_dir(session)?;
     std::fs::create_dir_all(&sdir)
-        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建会话目录失败：{e}")))?;
+        .map_err(|e| {
+            crate::logger::log_error("chunked::save_part", &format!("创建会话目录失败：{e}"));
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建会话目录失败：{e}"))
+        })?;
 
     // 会话元数据写进 meta.json，断点续传时客户端靠 status 接口就能知道还缺哪些片
     let meta_path = sdir.join("meta.json");
@@ -204,7 +207,10 @@ async fn save_part(
             path: path.map(|s| s.to_string()),
         };
         std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap())
-            .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写元数据失败：{e}")))?;
+            .map_err(|e| {
+                crate::logger::log_error("chunked::save_part", &format!("写元数据失败：{e}"));
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写元数据失败：{e}"))
+            })?;
         // 把这个会话挂到报备清单下（confirm 机制：commit 前需接收方确认）
         if let Some(rid) = request_id {
             crate::confirm::attach_session(rid, session).map_err(|e| e)?;
@@ -227,7 +233,10 @@ async fn save_part(
         ));
     }
     std::fs::write(&part, &buf)
-        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写分片失败：{e}")))?;
+        .map_err(|e| {
+            crate::logger::log_error("chunked::save_part", &format!("写分片失败：{e}"));
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写分片失败：{e}"))
+        })?;
     Ok(Json(serde_json::json!({ "ok": true, "index": index })))
 }
 
@@ -340,22 +349,26 @@ pub async fn upload_commit(
         _ => unique_path(&state.dir, &safe_name(&filename)),
     };
     let mut out = std::fs::File::create(&target).map_err(|e| {
+        crate::logger::log_error("chunked::upload_commit", &format!("创建目标文件失败：{e}"));
         api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建目标文件失败：{e}"))
     })?;
     use std::io::{Read, Write};
     let mut buf = vec![0u8; CHUNK];
     for i in 0..total {
         let mut part = std::fs::File::open(sdir.join(format!("p{i:04}.part"))).map_err(|e| {
+            crate::logger::log_error("chunked::upload_commit", &format!("打开分片 {} 失败：{e}", i));
             api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("打开分片 {} 失败：{e}", i))
         })?;
         loop {
             let read = part.read(&mut buf).map_err(|e| {
+                crate::logger::log_error("chunked::upload_commit", &format!("读分片 {} 失败：{e}", i));
                 api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读分片 {} 失败：{e}", i))
             })?;
             if read == 0 {
                 break;
             }
             out.write_all(&buf[..read]).map_err(|e| {
+                crate::logger::log_error("chunked::upload_commit", &format!("写目标文件失败：{e}"));
                 api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写目标文件失败：{e}"))
             })?;
         }

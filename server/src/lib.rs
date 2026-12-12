@@ -10,6 +10,7 @@ pub mod api;
 pub mod chunked;
 pub mod confirm;
 pub mod clipboard;
+pub mod logger;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -145,6 +146,7 @@ pub struct AppState {
 pub fn build_router(port: u16) -> Router {
     sweep_stale_sessions();
     confirm::sweep_stale_pending();
+    logger::init();   // 初始化日志系统（读 FILE_SHELL_DEBUG 环境变量）
     let pin = load_or_create_pin();
     SERVER_PIN.get_or_init(|| pin.clone());
     let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
@@ -203,6 +205,8 @@ pub fn build_router(port: u16) -> Router {
             "/download/{filename}",
             get(api::download).layer(pin_gate.clone()),
         )
+        // 请求日志中间件：记录每个 HTTP 请求的 method / path / status / 耗时
+        .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .with_state(AppState {
             dir: Arc::new(download_dir()),
             port,
