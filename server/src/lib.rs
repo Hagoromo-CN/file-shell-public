@@ -45,13 +45,25 @@ pub const CHUNK: usize = 1024 * 1024; // 1MB。读写文件分块，避免大文
 pub const CHUNK_SIZE: usize = 2 * 1024 * 1024;   // 分片上传协议的分片大小（与前端 app.js 一致）
 pub const CHUNK_THRESHOLD: usize = 8 * 1024 * 1024;   // 超过这个大小走分片通道（仅前端用）
 
+/// 运行时目录（.server-state / .logs / .uploads 都放这）：
+///   - 桌面/CLI：项目根（env!("CARGO_MANIFEST_DIR") 的上一级），行为不变
+///   - 移动端（Tauri 壳启动时设 FILE_SHELL_RUNTIME_DIR）：App 私有数据目录
+///     —— CARGO_MANIFEST_DIR 是【编译机】路径，APK 里不存在（H:\...），
+///     不改的话 PIN/剪贴板/确认/日志/分片全部失效。
+pub fn runtime_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("FILE_SHELL_RUNTIME_DIR") {
+        return PathBuf::from(dir);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
 /// 启动时清理残留会话：手机传了一半断线、程序被直接关掉，
 /// .uploads 里会留下没拼完的分片。超过 24 小时的直接删。
 pub fn sweep_stale_sessions() {
-    let uploads = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join(".uploads");
+    let uploads = runtime_dir().join(".uploads");
     if !uploads.is_dir() {
         return;
     }
@@ -235,13 +247,9 @@ pub fn headers(entries: Vec<(&'static str, String)>) -> axum::http::HeaderMap {
 
 // ---------------------------------------------------------------- PIN 门禁
 
-/// PIN 文件：项目下 .server-state/pin（6 位数字，重启后保持不变）。
+/// PIN 文件：运行时目录下 .server-state/pin（6 位数字，重启后保持不变）。
 fn pin_file() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join(".server-state")
-        .join("pin")
+    runtime_dir().join(".server-state").join("pin")
 }
 
 /// 读持久化的 PIN，没有就生成一个新的 6 位数字并落盘。

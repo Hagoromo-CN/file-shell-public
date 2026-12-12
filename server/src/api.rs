@@ -24,20 +24,22 @@ use crate::filenames::{resolve_inside, safe_name};
 use crate::netinfo;
 use crate::{api_error, headers, AppState};
 
-/// 静态资源目录：编译期固定在 server/static（与 Python 版 STATIC_DIR 等价）。
-fn static_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static")
-}
+/// 静态资源目录：编译期内嵌（include_dir!）。
+/// 不能用磁盘路径 —— CARGO_MANIFEST_DIR 是【编译机】的路径（Windows 上是
+/// H:\File_Shell\server），APK 里根本不存在这个路径，页面会 404/报
+/// "页面文件缺失"。内嵌后安卓/桌面同一套代码都能取到页面与资源。
+use include_dir::include_dir;
+static STATIC_DIR: include_dir::Dir = include_dir!("static");
 
 // ---------------------------------------------------------------- 页面
 
-/// 主页：把 static/index.html 交给浏览器。
+/// 主页：把内嵌的 index.html 交给浏览器。
 pub async fn index(State(_state): State<AppState>) -> Response {
-    let page = static_dir().join("index.html");
-    match std::fs::read_to_string(&page) {
-        Ok(text) => {
+    match STATIC_DIR.get_file("index.html") {
+        Some(file) => {
             // 关键：必须显式设置 Content-Type 为 text/html。
             // axum 对 String 默认返回 text/plain，浏览器会把 HTML 当纯文本显示。
+            let text = String::from_utf8_lossy(file.contents()).into_owned();
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(
                 axum::http::header::CONTENT_TYPE,
@@ -45,29 +47,28 @@ pub async fn index(State(_state): State<AppState>) -> Response {
             );
             (axum::http::StatusCode::OK, headers, text).into_response()
         }
-        Err(_) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "页面文件缺失：server/static/index.html").into_response(),
+        None => api_error(StatusCode::INTERNAL_SERVER_ERROR, "页面文件缺失：index.html 未内嵌").into_response(),
     }
 }
 
-/// 提供 css / js 等静态资源。注意：必须走本地文件，不能用 CDN，
+/// 提供 css / js 等静态资源。注意：必须走内嵌，不能用 CDN，
 /// 因为热点场景下可能根本没有外网。
 pub async fn static_files(State(_state): State<AppState>, UrlPath(path): UrlPath<String>) -> Response {
-    // 与 resolve_inside 同款防护：只取最后一段，剥掉目录部分
+    // 与 resolve_inside 同款防护：只取最后一段，剥掉目录部分。
+    // 内嵌目录不存在路径穿越问题（get_file 按文件名查），但仍只认
+    // 纯文件名（rsplit 后不含分隔符），防御性一致。
     let clean = path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string();
-    let target = match resolve_inside(&static_dir(), &clean) {
-        Ok(p) => p,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "非法路径").into_response(),
-    };
-    if !target.is_file() {
-        return api_error(StatusCode::NOT_FOUND, "资源不存在").into_response();
+    if clean.is_empty() || clean.contains('/') || clean == "." || clean == ".." {
+        return api_error(StatusCode::BAD_REQUEST, "非法路径").into_response();
     }
     // CSS/JS 必须带 charset=utf-8，否则 WebView2 可能误解码导致样式失效
-    let mut media = mime_guess::from_path(&target).first_or_octet_stream().essence_str().to_string();
+    let mut media = mime_guess::from_path(&clean).first_or_octet_stream().essence_str().to_string();
     if media == "text/css" || media == "text/javascript" || media == "text/html" {
         media = format!("{media}; charset=utf-8");
     }
-    match std::fs::read(&target) {
-        Ok(bytes) => {
+    match STATIC_DIR.get_file(&clean) {
+        Some(file) => {
+            let bytes = file.contents().to_vec();
             let mut hdrs = headers(vec![("Content-Type", media.clone())]);
             hdrs.insert(
                 header::CONTENT_LENGTH,
@@ -75,7 +76,7 @@ pub async fn static_files(State(_state): State<AppState>, UrlPath(path): UrlPath
             );
             (StatusCode::OK, hdrs, Body::from(bytes)).into_response()
         }
-        Err(_) => api_error(StatusCode::NOT_FOUND, "资源不存在").into_response(),
+        None => api_error(StatusCode::NOT_FOUND, "资源不存在").into_response(),
     }
 }
 

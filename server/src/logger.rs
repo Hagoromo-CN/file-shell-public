@@ -36,12 +36,9 @@ static LOG_LEVEL: Mutex<Level> = Mutex::new(Level::Info);
 /// 日志通道 sender（全局，主程序通过它发日志）
 static LOG_SENDER: OnceLock<mpsc::Sender<LogMsg>> = OnceLock::new();
 
-/// 日志目录：项目下 .logs/
+/// 日志目录：运行时目录下 .logs/
 fn log_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join(".logs")
+    crate::runtime_dir().join(".logs")
 }
 
 /// 日志文件路径（按日期命名）

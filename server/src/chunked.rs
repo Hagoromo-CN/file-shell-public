@@ -27,12 +27,9 @@ use serde::{Deserialize, Serialize};
 use crate::filenames::{safe_name, unique_path};
 use crate::{api_error, AppState, CHUNK, CHUNK_SIZE};
 
-/// 分片落盘根目录：项目下 .uploads
+/// 分片落盘根目录：运行时目录下 .uploads
 fn uploads_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join(".uploads")
+    crate::runtime_dir().join(".uploads")
 }
 
 /// session 只允许 UUID 风格字符（十六进制 + 连字符），防止拿它做路径穿越。

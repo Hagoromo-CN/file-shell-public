@@ -131,6 +131,9 @@ fn run_android() {
             let downloads = data_dir.join("downloads");
             let _ = std::fs::create_dir_all(&downloads);
             std::env::set_var("FILE_SHELL_DIR", &downloads);
+            // 运行时目录（PIN/剪贴板/确认/日志/分片）：CARGO_MANIFEST_DIR 是
+            // 编译机路径，APK 里不存在 —— 统一指到 App 私有数据目录
+            std::env::set_var("FILE_SHELL_RUNTIME_DIR", &data_dir);
 
             let port = find_free_port();
             tauri::async_runtime::spawn(async move {
