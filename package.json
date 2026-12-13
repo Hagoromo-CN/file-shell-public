@@ -1,6 +1,6 @@
 {
   "name": "file-shell",
-  "version": "0.12.4",
+  "version": "0.12.5",
   "description": "热点/局域网跨设备文件互传工具",
   "main": "desktop/main.js",
   "author": "File Shell",
@@ -10,8 +10,6 @@
     "server": "server/target/release/file-shell.exe",
     "desktop": "electron .",
     "desktop:tauri": "cd app/src-tauri && cargo run",
-    "tauri": "npx tauri",
-    "android:build": "cd app/src-tauri && npx tauri android build",
     "start": "concurrently -k -n SERVER,DESKTOP -c blue,green \"npm run server\" \"npm run desktop\"",
     "dist": "electron-builder"
   },
