@@ -100,6 +100,15 @@
           <button id="dirCancel" class="btn ghost small">取消</button>
         </div>
       </div>
+      <div id="pinEditor" class="dir-editor" hidden>
+        <p class="hint small">当前 PIN：<strong id="pinCurrent">—</strong></p>
+        <input id="pinNew" type="password" inputmode="numeric" maxlength="6"
+               placeholder="输入新的 6 位数字 PIN" autocomplete="off">
+        <div class="actions">
+          <button id="pinSave" class="btn primary small">保存</button>
+          <button id="pinCancel" class="btn ghost small">取消</button>
+        </div>
+      </div>
     </section>
 
     <!-- ② 发送区 -->

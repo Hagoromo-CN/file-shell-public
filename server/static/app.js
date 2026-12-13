@@ -65,6 +65,11 @@ const dom = {
   dirQuick:    $('dirQuick'),
   dirSave:     $('dirSave'),
   dirCancel:   $('dirCancel'),
+  pinEditor:   $('pinEditor'),
+  pinCurrent:  $('pinCurrent'),
+  pinNew:      $('pinNew'),
+  pinSave:     $('pinSave'),
+  pinCancel:   $('pinCancel'),
   roleOverlay: $('roleOverlay'),
   roleServer:  $('roleServer'),
   roleReceiver:$('roleReceiver'),
@@ -167,8 +172,11 @@ async function initPin() {
 /** 用户选了服务器端：跳过 PIN，直接进主界面 */
 function selectServerRole() {
   dom.roleOverlay.hidden = true;
-  // 服务器端不需要 PIN（它是 PIN 的提供方，不是验证方）
-  // 直接加载主界面
+  // 服务器端角色：PIN 已知（从 /api/pin 预取），存入 sessionStorage
+  // 这样 fsFetch 发请求时带 x-pin 头，/api/pin/set 等门禁接口才能通过
+  if (window.__currentPin) {
+    sessionStorage.setItem('fs_pin', window.__currentPin);
+  }
   startApp();
 }
 
@@ -295,30 +303,40 @@ async function saveDir() {
 
 // ---------------------------------------------------------------- PIN 修改
 
-/** 打开 PIN 编辑器（6 位数字） */
+/** 打开 PIN 编辑器（内联，不用 prompt —— 安卓 WebView 不支持 prompt） */
 function openPinEditor() {
-  const current = window.__currentPin || '';
-  const pin = prompt(`修改服务器 PIN（当前：${current}）\n输入新的 6 位数字：`, current);
-  if (pin === null) return;             // 取消
+  dom.pinCurrent.textContent = window.__currentPin || '—';
+  dom.pinNew.value = '';
+  dom.pinEditor.hidden = false;
+  dom.pinNew.focus();
+}
+
+/** 保存新 PIN */
+async function savePin() {
+  const pin = dom.pinNew.value.trim();
   if (!/^\d{6}$/.test(pin)) {
     alert('PIN 必须是 6 位数字');
     return;
   }
-  fsFetch('/api/pin/set', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
-  }).then(async (res) => {
+  try {
+    const res = await fsFetch('/api/pin/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
     const data = await res.json();
     if (data.ok) {
       window.__currentPin = data.pin;
       dom.pinDisplay.textContent = data.pin;
       sessionStorage.setItem('fs_pin', data.pin);   // 本机接收端同步用新 PIN
+      dom.pinEditor.hidden = true;
       alert(`PIN 已修改为 ${data.pin}`);
     } else {
       alert(data.detail || 'PIN 修改失败');
     }
-  }).catch(() => alert('网络错误，PIN 修改失败'));
+  } catch {
+    alert('网络错误，PIN 修改失败');
+  }
 }
 
 // ---------------------------------------------------------------- 本机信息
@@ -1140,6 +1158,11 @@ function bindEvents() {
   });
   // PIN 修改
   dom.pinChangeBtn.addEventListener('click', openPinEditor);
+  dom.pinSave.addEventListener('click', savePin);
+  dom.pinCancel.addEventListener('click', () => { dom.pinEditor.hidden = true; });
+  dom.pinNew.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') savePin();
+  });
 
   // 角色选择：服务器端 / 接收端
   dom.roleServer.addEventListener('click', selectServerRole);
