@@ -58,6 +58,13 @@ const dom = {
   pinSubmit:   $('pinSubmit'),
   pinBack:     $('pinBack'),
   pinDisplay:  $('pinDisplay'),
+  pinChangeBtn:$('pinChangeBtn'),
+  dirChangeBtn:$('dirChangeBtn'),
+  dirEditor:   $('dirEditor'),
+  dirInput:    $('dirInput'),
+  dirQuick:    $('dirQuick'),
+  dirSave:     $('dirSave'),
+  dirCancel:   $('dirCancel'),
   roleOverlay: $('roleOverlay'),
   roleServer:  $('roleServer'),
   roleReceiver:$('roleReceiver'),
@@ -152,6 +159,7 @@ async function initPin() {
     if (res.ok) {
       const pin = (await res.json()).pin || '';
       dom.pinDisplay.textContent = pin || '（服务端未提供）';
+      window.__currentPin = pin;   // PIN 编辑器预填
     }
   } catch { /* 忽略 */ }
 }
@@ -234,6 +242,85 @@ function stopApp() {
   appTimers = [];
 }
 
+// ---------------------------------------------------------------- 保存目录自选
+
+/** 常见目录快捷项：安卓走共享存储，桌面走用户目录 */
+function quickDirs() {
+  const android = /Android/i.test(navigator.userAgent || '');
+  return android
+    ? ['/storage/emulated/0/Download', '/storage/emulated/0/Documents', '/sdcard/Download']
+    : [ // 桌面：当前目录已在输入框里，这里补几个常用备选
+        (window.__currentDir || ''),
+      ].filter(Boolean);
+}
+
+/** 打开目录编辑器（预填当前目录 + 快捷项） */
+function openDirEditor() {
+  dom.dirInput.value = window.__currentDir || '';
+  dom.dirQuick.innerHTML = '';
+  quickDirs().forEach((d) => {
+    if (!d) return;
+    const chip = document.createElement('button');
+    chip.className = 'btn ghost small dir-chip';
+    chip.textContent = d;
+    chip.addEventListener('click', () => { dom.dirInput.value = d; });
+    dom.dirQuick.appendChild(chip);
+  });
+  dom.dirEditor.hidden = false;
+  dom.dirInput.focus();
+}
+
+/** 保存新目录：POST /api/dir → 刷新文件列表 */
+async function saveDir() {
+  const dir = dom.dirInput.value.trim();
+  if (!dir) { dom.dirEditor.hidden = true; return; }
+  try {
+    const res = await fsFetch('/api/dir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      dom.dirEditor.hidden = true;
+      loadInfo();          // 刷新"收到的文件保存在"提示
+      loadFiles();         // 新目录的文件列表
+    } else {
+      alert(data.detail || '目录保存失败');
+    }
+  } catch {
+    alert('网络错误，目录保存失败');
+  }
+}
+
+// ---------------------------------------------------------------- PIN 修改
+
+/** 打开 PIN 编辑器（6 位数字） */
+function openPinEditor() {
+  const current = window.__currentPin || '';
+  const pin = prompt(`修改服务器 PIN（当前：${current}）\n输入新的 6 位数字：`, current);
+  if (pin === null) return;             // 取消
+  if (!/^\d{6}$/.test(pin)) {
+    alert('PIN 必须是 6 位数字');
+    return;
+  }
+  fsFetch('/api/pin/set', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin }),
+  }).then(async (res) => {
+    const data = await res.json();
+    if (data.ok) {
+      window.__currentPin = data.pin;
+      dom.pinDisplay.textContent = data.pin;
+      sessionStorage.setItem('fs_pin', data.pin);   // 本机接收端同步用新 PIN
+      alert(`PIN 已修改为 ${data.pin}`);
+    } else {
+      alert(data.detail || 'PIN 修改失败');
+    }
+  }).catch(() => alert('网络错误，PIN 修改失败'));
+}
+
 // ---------------------------------------------------------------- 本机信息
 
 async function loadInfo() {
@@ -244,6 +331,7 @@ async function loadInfo() {
 
     dom.hostLabel.textContent = `本机：${info.hostname} · 端口 ${info.port}`;
     dom.dirLabel.textContent = `收到的文件保存在：${info.download_dir}`;
+    window.__currentDir = info.download_dir;   // 目录编辑器预填
 
     if (!info.urls.length) {
       dom.addressList.innerHTML =
@@ -1043,6 +1131,15 @@ function bindEvents() {
   dom.pinBack.addEventListener('click', backToRoleSelection);
   // 主界面"切换角色"：回到角色选择重新走流程
   dom.switchRoleBtn.addEventListener('click', backToRoleSelection);
+  // 保存目录自选：打开编辑器 / 保存 / 取消
+  dom.dirChangeBtn.addEventListener('click', openDirEditor);
+  dom.dirSave.addEventListener('click', saveDir);
+  dom.dirCancel.addEventListener('click', () => { dom.dirEditor.hidden = true; });
+  dom.dirInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') saveDir();
+  });
+  // PIN 修改
+  dom.pinChangeBtn.addEventListener('click', openPinEditor);
 
   // 角色选择：服务器端 / 接收端
   dom.roleServer.addEventListener('click', selectServerRole);
