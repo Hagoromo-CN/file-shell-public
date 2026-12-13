@@ -100,7 +100,7 @@ pub async fn info(State(state): State<AppState>) -> Json<InfoResp> {
         port: state.port,
         ips,
         urls,
-        download_dir: state.dir.display().to_string(),
+        download_dir: crate::download_dir().display().to_string(),
     })
 }
 
@@ -121,9 +121,9 @@ pub struct FilesResp {
 }
 
 /// 列出已收到的文件（按时间倒序）。
-pub async fn list_files(State(state): State<AppState>) -> Result<Json<FilesResp>, Response> {
+pub async fn list_files(State(_state): State<AppState>) -> Result<Json<FilesResp>, Response> {
     let mut items = Vec::new();
-    let read = match std::fs::read_dir(state.dir.as_ref()) {
+    let read = match std::fs::read_dir(crate::download_dir()) {
         Ok(r) => r,
         Err(_) => return Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, "读取下载目录失败")),
     };
@@ -289,12 +289,12 @@ pub fn parse_range(header: &str, file_size: u64) -> Option<(u64, u64)> {
 
 /// 下载文件，支持断点续传所需的 Range 请求。
 pub async fn download(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     UrlPath(filename): UrlPath<String>,
     headers_req: HeaderMap,
 ) -> Response {
     let clean = safe_name(&filename);
-    let target = match resolve_inside(&state.dir, &clean) {
+    let target = match resolve_inside(&crate::download_dir(), &clean) {
         Ok(p) => p,
         Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
     };

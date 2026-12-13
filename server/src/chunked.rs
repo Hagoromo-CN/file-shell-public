@@ -342,8 +342,8 @@ pub async fn upload_commit(
     // 流式拼接：1MB 缓冲边读边写，4GB 的文件也只用 1MB 内存
     // 文件夹传输（meta.path 有值）→ 保留目录结构落地；否则平铺
     let target = match &meta.path {
-        Some(p) if p.contains('/') => crate::filenames::land_path(&state.dir, p),
-        _ => unique_path(&state.dir, &safe_name(&filename)),
+        Some(p) if p.contains('/') => crate::filenames::land_path(&crate::download_dir(), p),
+        _ => unique_path(&crate::download_dir(), &safe_name(&filename)),
     };
     let mut out = std::fs::File::create(&target).map_err(|e| {
         crate::logger::log_error("chunked::upload_commit", &format!("创建目标文件失败：{e}"));

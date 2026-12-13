@@ -631,6 +631,49 @@ main {
   .addr-url { flex-basis: 100%; }
 }
 
+/* ---- 目录选择器 / PIN 修改按钮行 ---- */
+.dir-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.dir-row .btn { flex: 1; }
+
+.dir-editor {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#dirInput {
+  font-size: 14px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+}
+
+.dir-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dir-chip {
+  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /*
  * hidden 属性必须始终生效！
  * 类规则里的 display:flex / display:grid 会覆盖浏览器默认样式里的

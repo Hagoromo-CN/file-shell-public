@@ -27,18 +27,6 @@ use serde_json;
 
 // ---------------------------------------------------------------- 基础配置
 
-/// 收到的文件存哪里。打包后由桌面壳通过 FILE_SHELL_DIR 指定
-///（打包目录只读，不能往里写用户数据），缺省用项目下 downloads。
-pub fn download_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("FILE_SHELL_DIR") {
-        return PathBuf::from(dir);
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("downloads")
-}
-
 pub const HOST: &str = "0.0.0.0"; // 关键：监听所有网卡。写 127.0.0.1 的话别的设备连不进来
 pub const DEFAULT_PORT: u16 = 8765;
 pub const CHUNK: usize = 1024 * 1024; // 1MB。读写文件分块，避免大文件把内存撑爆
@@ -147,20 +135,108 @@ pub fn print_banner(port: u16) {
 
 // ---------------------------------------------------------------- 组装路由
 
+/// 实际监听端口（/api/info 要告诉前端）
 #[derive(Clone)]
 pub struct AppState {
-    /// 下载目录。跨线程共享用 Arc 包一层（axum State 要求 Clone）。
-    pub dir: Arc<PathBuf>,
-    /// 实际监听端口（/api/info 要告诉前端）
     pub port: u16,
+}
+
+/// 收到的文件目录（全局可切换：/api/dir 接口改它，UI 让用户自选）。
+///   初始化优先级：download-dir.txt 配置文件 > FILE_SHELL_DIR 环境变量
+///   > 项目根 downloads（桌面缺省）。
+///   切换后写回 download-dir.txt，重启保持。
+static DOWNLOAD_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// 当前下载目录（每次调用读全局，切换后立即对新文件生效）。
+pub fn download_dir() -> PathBuf {
+    DOWNLOAD_DIR.read().unwrap().clone().unwrap_or_else(|| {
+        // 兜底：环境变量或项目根（正常在 init_download_dir 就绪了）
+        if let Ok(dir) = std::env::var("FILE_SHELL_DIR") {
+            PathBuf::from(dir)
+        } else {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join("downloads")
+        }
+    })
+}
+
+/// 初始化下载目录（启动时调一次）：配置文件 > 环境变量 > 缺省。
+fn init_download_dir() {
+    let dir = {
+        let cfg = runtime_dir().join("download-dir.txt");
+        if let Ok(text) = std::fs::read_to_string(&cfg) {
+            let text = text.trim().to_string();
+            if !text.is_empty() {
+                if let Ok(()) = std::fs::create_dir_all(&text) {
+                    *DOWNLOAD_DIR.write().unwrap() = Some(PathBuf::from(&text));
+                    logger::log(logger::Level::Info, "下载目录", &format!("配置文件指定：{text}"));
+                    return;
+                }
+            }
+        }
+        if let Ok(dir) = std::env::var("FILE_SHELL_DIR") {
+            PathBuf::from(dir)
+        } else {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join("downloads")
+        }
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    *DOWNLOAD_DIR.write().unwrap() = Some(dir);
+}
+
+/// 切换下载目录（/api/dir POST）：校验路径可建，写配置文件，
+/// 更新全局 —— 新收到的文件立即落到新目录。
+pub async fn api_dir_set(Json(body): Json<DirBody>) -> Json<serde_json::Value> {
+    let dir = body.dir.trim().to_string();
+    if dir.is_empty() {
+        return Json(serde_json::json!({"ok": false, "detail": "目录不能为空"}));
+    }
+    let path = PathBuf::from(&dir);
+    match std::fs::create_dir_all(&path) {
+        Ok(_) => {
+            *DOWNLOAD_DIR.write().unwrap() = Some(path.clone());
+            let cfg = runtime_dir().join("download-dir.txt");
+            let _ = std::fs::write(&cfg, dir.clone());
+            Json(serde_json::json!({"ok": true, "dir": dir}))
+        }
+        Err(e) => Json(serde_json::json!({"ok": false, "detail": format!("目录不可用：{e}")})),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct DirBody {
+    dir: String,
+}
+
+/// 设置服务器 PIN（/api/pin/set POST）：6 位数字，写盘 + 更新全局。
+pub async fn api_pin_set(Json(body): Json<PinSetBody>) -> Json<serde_json::Value> {
+    let pin = body.pin.trim().to_string();
+    if !(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit())) {
+        return Json(serde_json::json!({"ok": false, "detail": "PIN 必须是 6 位数字"}));
+    }
+    let _ = std::fs::create_dir_all(pin_file().parent().unwrap());
+    let _ = std::fs::write(pin_file(), &pin);
+    *SERVER_PIN.lock().unwrap() = Some(pin.clone());
+    Json(serde_json::json!({"ok": true, "pin": pin}))
+}
+
+#[derive(serde::Deserialize)]
+pub struct PinSetBody {
+    pin: String,
 }
 
 pub fn build_router(port: u16) -> Router {
     sweep_stale_sessions();
     confirm::sweep_stale_pending();
     logger::init();   // 初始化日志系统（读 FILE_SHELL_DEBUG 环境变量）
+    init_download_dir();   // 初始化下载目录（配置文件/环境变量/缺省）
     let pin = load_or_create_pin();
-    SERVER_PIN.get_or_init(|| pin.clone());
+    *SERVER_PIN.lock().unwrap() = Some(pin);
     let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
     // axum 的 Multipart 提取器默认把请求体限到 2MB。分片通道的单请求 =
     // 表单字段 + ≤2MB 分片，单发通道按前端契约 <8MB，路由级放宽到 16MB。
@@ -170,6 +246,14 @@ pub fn build_router(port: u16) -> Router {
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
         .route("/api/pin", get(api_pin))
+        .route(
+            "/api/pin/set",
+            post(api_pin_set).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/dir",
+            post(api_dir_set).layer(pin_gate.clone()),
+        )
         // 以下接口全部过 PIN 门禁
         .route(
             "/api/files",
@@ -220,7 +304,6 @@ pub fn build_router(port: u16) -> Router {
         // 请求日志中间件：记录每个 HTTP 请求的 method / path / status / 耗时
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .with_state(AppState {
-            dir: Arc::new(download_dir()),
             port,
         })
 }
@@ -303,17 +386,17 @@ pub async fn require_pin(
     }
 }
 
-/// 全局 PIN（启动时初始化一次）。中间件用 from_fn（无状态）读取它——
-/// 避免"层状态 String vs 路由状态 AppState"冲突（axum 0.8 的坑）。
-static SERVER_PIN: OnceLock<String> = OnceLock::new();
+/// 全局 PIN（启动时初始化；/api/pin/set 可运行时修改 —— 用 Mutex
+/// 因为 static 里的 OnceLock 没法可变借用）。
+static SERVER_PIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// PIN 门禁中间件本体（命名函数，from_fn 直接引用）。
 async fn pin_gate_middleware(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let pin = SERVER_PIN.get().unwrap();
-    require_pin(pin, request, next).await
+    let pin = SERVER_PIN.lock().unwrap().clone().unwrap_or_default();
+    require_pin(&pin, request, next).await
 }
 
 /// 返回当前 PIN（UI 显示用）。

@@ -79,7 +79,7 @@
       <div id="qrBlock" class="qr-block" hidden>
         <div class="qr-stage">
           <canvas id="qrCanvas" width="200" height="200" aria-label="访问地址二维码"></canvas>
-          <p class="qr-hint">用另一台设备的相机/浏览器扫一扫<br>即可打开上面的地址</p>
+          <p class="qr-hint">对端设备先连接同一个 Wi-Fi/热点，<br>再扫描此二维码打开地址</p>
         </div>
         <button id="qrClose" class="btn ghost small">收起二维码</button>
       </div>
@@ -88,6 +88,18 @@
         <button id="qrToggle" class="btn ghost">📱 显示二维码</button>
       </div>
       <p class="hint small" id="dirLabel"></p>
+      <div class="dir-row">
+        <button id="dirChangeBtn" class="btn ghost small">📁 更改保存目录</button>
+        <button id="pinChangeBtn" class="btn ghost small">🔑 修改 PIN</button>
+      </div>
+      <div id="dirEditor" class="dir-editor" hidden>
+        <input id="dirInput" placeholder="输入目录绝对路径（安卓：/storage/emulated/0/Download）">
+        <div id="dirQuick" class="dir-quick"></div>
+        <div class="actions">
+          <button id="dirSave" class="btn primary small">保存</button>
+          <button id="dirCancel" class="btn ghost small">取消</button>
+        </div>
+      </div>
     </section>
 
     <!-- ② 发送区 -->

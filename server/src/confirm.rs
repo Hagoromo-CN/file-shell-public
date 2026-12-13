@@ -215,9 +215,9 @@ pub async fn confirm(
                 // 有相对路径 → 保留文件夹结构落地；否则平铺
                 let target = match &f.path {
                     Some(p) if p.contains('/') => {
-                        crate::filenames::land_path(&state.dir, p)
+                        crate::filenames::land_path(&crate::download_dir(), p)
                     }
-                    _ => unique_path(&state.dir, &safe_name(&f.name)),
+                    _ => unique_path(&crate::download_dir(), &safe_name(&f.name)),
                 };
                 if std::fs::rename(&staged, &target).is_ok() {
                     // 结构化落地时显示相对路径（"vacation/photo.jpg"），平铺时显示文件名
