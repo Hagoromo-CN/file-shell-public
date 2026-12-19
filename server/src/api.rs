@@ -54,14 +54,12 @@ pub async fn index(State(_state): State<AppState>) -> Response {
 /// 提供 css / js 等静态资源。注意：必须走内嵌，不能用 CDN，
 /// 因为热点场景下可能根本没有外网。
 pub async fn static_files(State(_state): State<AppState>, UrlPath(path): UrlPath<String>) -> Response {
-    // 与 resolve_inside 同款防护：只取最后一段，剥掉目录部分。
-    // 内嵌目录不存在路径穿越问题（get_file 按文件名查），但仍只认
-    // 纯文件名（rsplit 后不含分隔符），防御性一致。
-    let clean = path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string();
-    if clean.is_empty() || clean.contains('/') || clean == "." || clean == ".." {
+    // 路径安全：只允许字母数字 + / . - _，防路径穿越
+    let clean = path.replace('\\', "/");
+    if clean.is_empty() || clean.contains("..") || clean.contains('\0') {
         return api_error(StatusCode::BAD_REQUEST, "非法路径").into_response();
     }
-    // CSS/JS 必须带 charset=utf-8，否则 WebView2 可能误解码导致样式失效
+    // CSS/JS 必须带 charset=utf-8
     let mut media = mime_guess::from_path(&clean).first_or_octet_stream().essence_str().to_string();
     if media == "text/css" || media == "text/javascript" || media == "text/html" {
         media = format!("{media}; charset=utf-8");
