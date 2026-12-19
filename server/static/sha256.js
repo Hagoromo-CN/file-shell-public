@@ -147,25 +147,32 @@ var SHA256 = (function () {
     return toHex(bytes(input));
   }
 
-  /** 异步版：File/Blob 流式哈希（大文件友好）。 */
+  /** 异步版：File/Blob 流式哈希（大文件友好）。
+   * 每个分块之间 yield（setTimeout 0），让 UI 线程有机会更新状态文字，
+   * 否则大文件哈希计算会卡住界面数秒。
+   */
   function fileHex(file, onProgress) {
     return new Promise(function (resolve, reject) {
       var d = new Digest();
-      var reader = new FileReader();
       var offset = 0;
       var CHUNK = 2 * 1024 * 1024;
-      reader.onload = function () {
-        d.update(new Uint8Array(reader.result));
-        offset += reader.result.byteLength;
-        if (onProgress) onProgress(offset / file.size);
-        if (offset < file.size) {
-          reader.readAsArrayBuffer(file.slice(offset, offset + CHUNK));
-        } else {
+      function readNext() {
+        if (offset >= file.size) {
           resolve(toHex(digestToBytes(d.finalize())));
+          return;
         }
-      };
-      reader.onerror = function () { reject(new Error('读取文件失败')); };
-      reader.readAsArrayBuffer(file.slice(0, CHUNK));
+        var reader = new FileReader();
+        reader.onload = function () {
+          d.update(new Uint8Array(reader.result));
+          offset += reader.result.byteLength;
+          if (onProgress) onProgress(offset / file.size);
+          // yield 到事件循环，让 UI 更新"正在计算校验和"状态
+          setTimeout(readNext, 0);
+        };
+        reader.onerror = function () { reject(new Error('读取文件失败')); };
+        reader.readAsArrayBuffer(file.slice(offset, offset + CHUNK));
+      }
+      readNext();
     });
   }
 

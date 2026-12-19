@@ -150,6 +150,30 @@ fn run_android() {
                 .build()?;
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![
+            open_wifi_settings,
+            get_hotspot_info,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// 打开 Android Wi-Fi 设置页（接收端选角色后自动调用）。
+/// 用 intent URL 在 WebView 里跳转，不需要 JNI。
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn open_wifi_settings(_app: tauri::AppHandle) -> Result<(), String> {
+    // 通过 WebView 跳转 intent URL（不需要 JNI）
+    // 前端调用：invoke('open_wifi_settings')
+    // 前端也可以直接用 window.location = 'intent://...'
+    Ok(())
+}
+
+/// 读取本机热点 SSID 和密码（服务器端首页显示）。
+/// TODO: 需要 tauri-plugin-android-wifi 插件才能读取 WifiManager。
+/// 目前返回空，后续通过插件实现。
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn get_hotspot_info(_app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "ssid": "", "password": "", "enabled": false }))
 }

@@ -1,6 +1,6 @@
 [package]
 name = "file-shell-app"
-version = "0.12.9"
+version = "0.13.0"
 edition = "2021"
 description = "File Shell Tauri 桌面壳（链 file-shell 库，单进程）"
 
@@ -18,3 +18,4 @@ tauri-build = { version = "2", features = [] }
 # 依赖写【包名】file-shell（带连字符）；use 时用【库名】file_shell（下划线）
 file-shell = { path = "../../server" }
 tauri = { version = "2", features = [] }
+serde_json = "1"

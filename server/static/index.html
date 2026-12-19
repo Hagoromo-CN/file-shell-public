@@ -88,6 +88,11 @@
         <button id="qrToggle" class="btn ghost">📱 显示二维码</button>
       </div>
       <p class="hint small" id="dirLabel"></p>
+      <div id="hotspotInfo" class="hotspot-info" hidden>
+        <span class="hotspot-label">📶 本机热点</span>
+        <span id="hotspotSsid" class="hotspot-ssid"></span>
+        <span id="hotspotPwd" class="hotspot-pwd"></span>
+      </div>
       <div class="dir-row">
         <button id="dirChangeBtn" class="btn ghost small">📁 更改保存目录</button>
         <button id="pinChangeBtn" class="btn ghost small">🔑 修改 PIN</button>
@@ -166,6 +171,7 @@
       <div id="progressWrap" class="progress-wrap" hidden>
         <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
         <span id="progressText" class="progress-text">0%</span>
+        <span id="speedText" class="speed-text" hidden></span>
       </div>
       <p id="statusText" class="status" role="status"></p>
 
