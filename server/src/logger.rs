@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::response::Response;
+use axum::{response::Response, Json};
 
 /// 日志级别（数值越大越详细）
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -254,6 +254,34 @@ pub async fn request_log_middleware(
 /// 全局错误日志
 pub fn log_error(context: &str, error: &str) {
     log(Level::Error, context, error);
+}
+
+/// 读取当前日志文件末尾 N 行（控制台面板用）。
+pub fn get_recent_logs(max_lines: usize) -> (Vec<String>, usize) {
+    let path = log_file();
+    if !path.is_file() {
+        return (Vec::new(), 0);
+    }
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => return (Vec::new(), 0),
+    };
+    let total = text.lines().count();
+    let lines: Vec<String> = text
+        .lines()
+        .skip(total.saturating_sub(max_lines))
+        .map(|l| l.to_string())
+        .collect();
+    (lines, total)
+}
+
+/// /api/logs 接口：返回最近 200 行日志 + 总行数（前端轮询用）。
+pub async fn api_logs() -> Json<serde_json::Value> {
+    let (lines, total) = get_recent_logs(200);
+    Json(serde_json::json!({
+        "lines": lines,
+        "total": total,
+    }))
 }
 
 #[cfg(test)]

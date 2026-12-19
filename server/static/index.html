@@ -206,7 +206,20 @@
 
   <footer class="foot">
     <span>数据只在你自己的设备之间流动，不经过任何服务器</span>
+    <button id="consoleToggle" class="btn ghost small">📋 控制台</button>
   </footer>
+
+  <!-- 控制台面板：折叠在底部，点"控制台"展开 -->
+  <div id="consolePanel" class="console-panel" hidden>
+    <div class="console-head">
+      <strong>📋 日志控制台</strong>
+      <div class="console-actions">
+        <button id="consoleClear" class="btn ghost small">清屏</button>
+        <button id="consoleClose" class="btn ghost small">收起</button>
+      </div>
+    </div>
+    <div id="consoleBody" class="console-body"></div>
+  </div>
 
   <script src="/static/qrcode.js"></script>
   <script src="/static/sha256.js"></script>

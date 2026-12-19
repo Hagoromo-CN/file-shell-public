@@ -70,6 +70,11 @@ const dom = {
   pinNew:      $('pinNew'),
   pinSave:     $('pinSave'),
   pinCancel:   $('pinCancel'),
+  consoleToggle:$('consoleToggle'),
+  consolePanel: $('consolePanel'),
+  consoleBody:  $('consoleBody'),
+  consoleClear:$('consoleClear'),
+  consoleClose:$('consoleClose'),
   roleOverlay: $('roleOverlay'),
   roleServer:  $('roleServer'),
   roleReceiver:$('roleReceiver'),
@@ -1180,6 +1185,14 @@ function bindEvents() {
   dom.roleServer.addEventListener('click', selectServerRole);
   dom.roleReceiver.addEventListener('click', selectReceiverRole);
 
+  // 控制台：展开/收起/清屏
+  dom.consoleToggle.addEventListener('click', toggleConsole);
+  dom.consoleClose.addEventListener('click', toggleConsole);
+  dom.consoleClear.addEventListener('click', () => {
+    dom.consoleBody.innerHTML = '';
+    consoleTotal = -1;
+  });
+
   // 页面从后台切回来时刷新列表——对方刚传完文件，
   // 用户切回这个标签页就该看到新文件，而不是旧数据。
   document.addEventListener('visibilitychange', () => {
@@ -1192,6 +1205,66 @@ function bindEvents() {
 
   bindDragDrop();
 }
+
+// ---------------------------------------------------------------- 控制台日志
+
+/** 轮询日志：2 秒拉一次 /api/logs，只追加新行（不重绘全部） */
+let consoleTotal = -1;   // 上次拉到的总行数（-1 = 还没拉过）
+let consoleOpen = false; // 面板是否展开
+
+async function pollConsole() {
+  if (!consoleOpen) return;
+  try {
+    const res = await fetch('/api/logs');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.total === consoleTotal) return;   // 没变化
+    consoleTotal = data.total;
+
+    // 首次拉取：清空 + 全量渲染
+    // 后续：只追加新增的行（data.lines 末尾到 total 的部分）
+    const lines = data.lines || [];
+    if (consoleTotal <= lines.length) {
+      // 首次或清屏后：全量
+      dom.consoleBody.innerHTML = '';
+      lines.forEach((line) => appendConsoleLine(line));
+    } else {
+      // 增量：只追加 lines 里末尾新增的行
+      // lines 是末尾 200 行，如果 total > 200，说明前面有被截断的
+      // 简化：每次都全量渲染末尾 200 行（控制台最多显示 200 行，不会卡）
+      dom.consoleBody.innerHTML = '';
+      lines.forEach((line) => appendConsoleLine(line));
+    }
+    // 自动滚到底
+    dom.consoleBody.scrollTop = dom.consoleBody.scrollHeight;
+  } catch { /* 下次再说 */ }
+}
+
+/** 追加一行日志（按级别着色） */
+function appendConsoleLine(line) {
+  const div = document.createElement('div');
+  div.className = 'console-line';
+  if (line.includes('[ERROR]')) div.classList.add('lvl-error');
+  else if (line.includes('[DEBUG]')) div.classList.add('lvl-debug');
+  else if (line.includes('[INFO')) div.classList.add('lvl-info');
+  div.textContent = line;
+  dom.consoleBody.appendChild(div);
+}
+
+/** 展开/收起控制台 */
+function toggleConsole() {
+  consoleOpen = !consoleOpen;
+  dom.consolePanel.hidden = !consoleOpen;
+  if (consoleOpen) {
+    consoleTotal = -1;   // 强制重新拉取
+    pollConsole();
+    consoleTimer = setInterval(pollConsole, 2000);
+  } else {
+    if (consoleTimer) { clearInterval(consoleTimer); consoleTimer = null; }
+  }
+}
+
+let consoleTimer = null;
 
 // ---------------------------------------------------------------- 启动
 
