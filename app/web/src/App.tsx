@@ -9,6 +9,7 @@ import {
   currentPin, fsFetch,
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
+import { t, type Lang } from './lib/i18n'
 
 // ---- 常量 ----
 const CHUNK_SIZE = 2 * 1024 * 1024
@@ -49,6 +50,15 @@ function timeAgo(ts: number): string {
 
 // ---- App ----
 export default function App() {
+  // 语言
+  const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('fs_lang') as Lang) || 'zh')
+  const T = t[lang]
+  const switchLang = () => {
+    const next = lang === 'zh' ? 'en' : 'zh'
+    setLang(next)
+    localStorage.setItem('fs_lang', next)
+  }
+
   // 角色状态
   const [role, setRole] = useState<'role' | 'server' | 'receiver'>('role')
   const [pin, setPinState] = useState('')
@@ -127,8 +137,10 @@ export default function App() {
   }, [consoleOpen])
 
   // ---- 角色选择 ----
-  const selectServer = () => {
-    sessionStorage.setItem('fs_pin', currentPin)
+  const selectServer = async () => {
+    let pin = currentPin
+    if (!pin) { try { pin = await fetchPin(); setCurrentPin(pin) } catch {} }
+    sessionStorage.setItem('fs_pin', pin)
     setRole('server')
   }
   const selectReceiver = () => {
@@ -300,8 +312,8 @@ export default function App() {
   }
 
   // ---- 渲染 ----
-  if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={currentPin} />
-  if (role === 'receiver' && !sessionStorage.getItem('fs_pin')) return <PinOverlay pin={pinInput} setPin={setPinInput} error={pinError} onSubmit={submitPin} onBack={() => setRole('role')} />
+  if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={currentPin} T={T} />
+  if (role === 'receiver' && !sessionStorage.getItem('fs_pin')) return <PinOverlay pin={pinInput} setPin={setPinInput} error={pinError} onSubmit={submitPin} onBack={() => setRole('role')} T={T} />
 
   return (
     <div className="min-h-screen bg-bg text-text">
@@ -310,38 +322,41 @@ export default function App() {
         <div className="flex items-center gap-3">
           <span className="text-2xl">📁</span>
           <div>
-            <h1 className="text-lg font-semibold">File Shell</h1>
-            <p className="text-xs text-muted">{info ? `本机：${info.hostname} · 端口 ${info.port}` : '正在获取…'}</p>
+            <h1 className="text-lg font-semibold">{T.appName}</h1>
+            <p className="text-xs text-muted">{info ? `${info.hostname} · ${info.port}` : '...'}</p>
           </div>
         </div>
-        <Button variant="ghost" small onClick={() => setRole('role')}>切换角色</Button>
+        <div className="flex gap-2">
+          <Button variant="ghost" small onClick={switchLang}>{lang === 'zh' ? 'EN' : '中'}</Button>
+          <Button variant="ghost" small onClick={() => setRole('role')}>{T.switchRole}</Button>
+        </div>
       </header>
 
       <main className="max-w-2xl mx-auto px-5 py-4 space-y-4">
         {/* 地址卡 */}
         {info && (
           <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up">
-            <h2 className="text-sm font-semibold mb-2">让对方访问这些地址</h2>
-            <p className="text-xs text-muted mb-3">两台设备连同一个 Wi-Fi/热点，对方用浏览器打开下面任一地址</p>
+            <h2 className="text-sm font-semibold mb-2">{T.addressTitle}</h2>
+            <p className="text-xs text-muted mb-3">{T.addressHint}</p>
             {info.urls.length === 0 ? (
-              <p className="text-xs text-muted">没检测到局域网地址，请确认热点已开启</p>
+              <p className="text-xs text-muted">{T.noAddress}</p>
             ) : (
               <div className="space-y-2">
                 {info.urls.map((url, i) => (
                   <div key={i} className="flex items-center gap-2 bg-card-2 rounded-lg px-3 py-2">
-                    <span className="text-xs text-muted w-10">{i === 0 ? '优先' : `备选${i}`}</span>
+                    <span className="text-xs text-muted w-10">{i === 0 ? T.priority : T.alt(i)}</span>
                     <span className="text-sm flex-1 truncate">{url}</span>
-                    <Button variant="ghost" small onClick={() => { navigator.clipboard?.writeText(url) }}>复制</Button>
+                    <Button variant="ghost" small onClick={() => { navigator.clipboard?.writeText(url); showToast(T.copied, 'ok') }}>{T.copy}</Button>
                   </div>
                 ))}
               </div>
             )}
-            <p className="text-xs text-muted mt-3">服务器 PIN：<strong className="text-accent">{currentPin}</strong></p>
+            <p className="text-xs text-muted mt-3">{T.pinLabel}：<strong className="text-accent">{currentPin}</strong></p>
             <div className="flex gap-2 mt-2">
-              <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 更改保存目录</Button>
-              <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 修改 PIN</Button>
+              <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>
+              <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>
             </div>
-            <p className="text-xs text-muted mt-2">收到的文件保存在：{info.download_dir}</p>
+            <p className="text-xs text-muted mt-2">{T.dirLabel || ''}{info.download_dir}</p>
           </section>
         )}
 
@@ -351,25 +366,25 @@ export default function App() {
             <div className="flex items-center gap-3">
               <span className="text-2xl">📥</span>
               <div className="flex-1">
-                <strong>{pending.files.length} 个文件 · {humanSize(pending.total_size)}</strong>
+                <strong>{pending.files.length} · {humanSize(pending.total_size)}</strong>
                 <p className="text-xs text-muted">{pending.files.map(f => f.name).join('、')}</p>
               </div>
             </div>
             <div className="flex gap-2 mt-3">
-              <Button onClick={() => answerPending(true)}>接受</Button>
-              <Button variant="ghost" onClick={() => answerPending(false)}>拒绝</Button>
+              <Button onClick={() => answerPending(true)}>{T.accept}</Button>
+              <Button variant="ghost" onClick={() => answerPending(false)}>{T.reject}</Button>
             </div>
           </section>
         )}
 
         {/* 发送区 */}
         <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up" style={{ animationDelay: '50ms' }}>
-          <h2 className="text-sm font-semibold mb-3">发送文件</h2>
+          <h2 className="text-sm font-semibold mb-3">{T.sendTitle}</h2>
           <label className="block border-2 border-dashed border-line rounded-xl p-6 text-center cursor-pointer hover:border-accent transition-colors">
             <input type="file" multiple className="hidden" onChange={e => addFiles(e.target.files || [])} />
             <span className="text-2xl">⬆️</span>
-            <p className="text-sm mt-1">点击选择文件</p>
-            <p className="text-xs text-muted">或拖拽到此处 · 可多选</p>
+            <p className="text-sm mt-1">{T.dropHint}</p>
+            <p className="text-xs text-muted">{T.dropHint2}</p>
           </label>
           {queue.length > 0 && (
             <div className="mt-3 space-y-1">
@@ -384,8 +399,8 @@ export default function App() {
           )}
           {queue.length > 0 && (
             <div className="flex gap-2 mt-3">
-              <Button onClick={sendFiles} disabled={sending}>{sending ? '发送中…' : '发送'}</Button>
-              <Button variant="ghost" onClick={() => setQueue([])} disabled={sending}>清空</Button>
+              <Button onClick={sendFiles} disabled={sending}>{sending ? T.sending : T.send}</Button>
+              <Button variant="ghost" onClick={() => setQueue([])} disabled={sending}>{T.clear}</Button>
             </div>
           )}
           {sending && (
@@ -407,15 +422,15 @@ export default function App() {
 
         {/* 剪贴板 */}
         <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up" style={{ animationDelay: '100ms' }}>
-          <h2 className="text-sm font-semibold mb-2">📋 剪贴板文本</h2>
-          <textarea className="w-full bg-card-2 border border-line rounded-lg px-3 py-2 text-sm text-text placeholder:text-muted focus:border-accent focus:outline-none" rows={2} placeholder="粘贴要发给对方的文本…"
+          <h2 className="text-sm font-semibold mb-2">📋 {T.clipboard}</h2>
+          <textarea className="w-full bg-card-2 border border-line rounded-lg px-3 py-2 text-sm text-text placeholder:text-muted focus:border-accent focus:outline-none" rows={2} placeholder={T.clipPlaceholder}
             defaultValue={clipText} onChange={e => setClipText(e.target.value)} />
-          <Button small className="mt-2" onClick={async () => { await sendClipboard(clipText); showToast('文本已发送', 'ok') }}>发送文本</Button>
+          <Button small className="mt-2" onClick={async () => { await sendClipboard(clipText); showToast(T.textSent, 'ok') }}>{T.sendText}</Button>
           {clipIncoming && (
             <div className="mt-2 bg-card-2 border border-accent rounded-lg p-3">
               <div className="flex justify-between items-center mb-1">
-                <strong className="text-sm">收到文本</strong>
-                <Button variant="ghost" small onClick={() => { navigator.clipboard?.writeText(clipIncoming) }}>复制</Button>
+                <strong className="text-sm">{T.clipIncoming}</strong>
+                <Button variant="ghost" small onClick={() => { navigator.clipboard?.writeText(clipIncoming) }}>{T.copy}</Button>
               </div>
               <p className="text-xs text-muted whitespace-pre-wrap">{clipIncoming}</p>
             </div>
@@ -425,10 +440,10 @@ export default function App() {
         {/* 已收到文件 */}
         <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up" style={{ animationDelay: '150ms' }}>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold">已收到的文件 <span className="text-xs text-muted">({files.length})</span></h2>
+            <h2 className="text-sm font-semibold">{T.receivedFiles} <span className="text-xs text-muted">({files.length})</span></h2>
           </div>
           {files.length === 0 ? (
-            <p className="text-xs text-muted">还没有文件</p>
+            <p className="text-xs text-muted">{T.noFiles}</p>
           ) : (
             <div className="space-y-2">
               {files.map((f, i) => (
@@ -438,7 +453,7 @@ export default function App() {
                     <p className="text-sm truncate">{f.name}</p>
                     <p className="text-xs text-muted">{f.size_text} · {timeAgo(f.mtime)}</p>
                   </div>
-                  <a href={`/download/${encodeURIComponent(f.name)}`} download={f.name} className="text-xs px-2 py-1 border border-line rounded hover:bg-card-3">下载</a>
+                  <a href={`/download/${encodeURIComponent(f.name)}`} download={f.name} className="text-xs px-2 py-1 border border-line rounded hover:bg-card-3">{T.download}</a>
                 </div>
               ))}
             </div>
@@ -448,16 +463,16 @@ export default function App() {
 
       {/* 控制台 */}
       <footer className="border-t border-line bg-card px-5 py-2 flex items-center justify-between">
-        <span className="text-xs text-muted">数据只在你自己的设备之间流动</span>
-        <Button variant="ghost" small onClick={() => setConsoleOpen(!consoleOpen)}>📋 控制台</Button>
+        <span className="text-xs text-muted">{T.dataNote}</span>
+        <Button variant="ghost" small onClick={() => setConsoleOpen(!consoleOpen)}>📋 {T.console}</Button>
       </footer>
       {consoleOpen && (
         <div className="fixed bottom-0 left-0 right-0 h-60 bg-card border-t-2 border-line flex flex-col z-90 animate-slide-in-bottom shadow-2xl">
           <div className="flex items-center justify-between px-4 py-2 border-b border-line">
-            <strong className="text-sm">📋 日志控制台</strong>
+            <strong className="text-sm">📋 {T.consoleTitle}</strong>
             <div className="flex gap-2">
-              <Button variant="ghost" small onClick={() => setLogLines([])}>清屏</Button>
-              <Button variant="ghost" small onClick={() => setConsoleOpen(false)}>收起</Button>
+              <Button variant="ghost" small onClick={() => setLogLines([])}>{T.clearScreen}</Button>
+              <Button variant="ghost" small onClick={() => setConsoleOpen(false)}>{T.collapse}</Button>
             </div>
           </div>
           <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-0.5">
@@ -466,7 +481,7 @@ export default function App() {
                 {line}
               </div>
             ))}
-            {logLines.length === 0 && <p className="text-muted text-xs">等待日志…</p>}
+            {logLines.length === 0 && <p className="text-muted text-xs">{T.waitingLogs}</p>}
           </div>
         </div>
       )}
@@ -475,11 +490,11 @@ export default function App() {
       {dirEditor && (
         <div className="fixed inset-0 bg-bg/80 flex items-center justify-center z-[150] animate-fade-in" onClick={() => setDirEditor(false)}>
           <div className="bg-card border border-line rounded-xl p-5 w-96 max-w-[90vw]" onClick={e => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold mb-3">更改保存目录</h3>
-            <Input placeholder="输入目录绝对路径" defaultValue={info?.download_dir} onKeyDown={e => { if (e.key === 'Enter') saveDir()} } />
+            <h3 className="text-sm font-semibold mb-3">${T.saveDir}</h3>
+            <Input placeholder="${T.dirPlaceholder}" defaultValue={info?.download_dir} onKeyDown={e => { if (e.key === 'Enter') saveDir()} } />
             <div className="flex gap-2 mt-3">
-              <Button onClick={saveDir}>保存</Button>
-              <Button variant="ghost" onClick={() => setDirEditor(false)}>取消</Button>
+              <Button onClick={saveDir}>{T.save}</Button>
+              <Button variant="ghost" onClick={() => setDirEditor(false)}>{T.cancel}</Button>
             </div>
           </div>
         </div>
@@ -489,12 +504,12 @@ export default function App() {
       {pinEditor && (
         <div className="fixed inset-0 bg-bg/80 flex items-center justify-center z-[150] animate-fade-in" onClick={() => setPinEditor(false)}>
           <div className="bg-card border border-line rounded-xl p-5 w-80 max-w-[90vw]" onClick={e => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold mb-2">修改 PIN</h3>
-            <p className="text-xs text-muted mb-3">当前：{currentPin}</p>
-            <Input type="password" inputMode="numeric" maxLength={6} placeholder="输入新的 6 位数字" onKeyDown={e => { if (e.key === 'Enter') saveNewPin() }} />
+            <h3 className="text-sm font-semibold mb-2">${T.savePin}</h3>
+            <p className="text-xs text-muted mb-3">${T.currentPin}：{currentPin}</p>
+            <Input type="password" inputMode="numeric" maxLength={6} placeholder="${T.newPin}" onKeyDown={e => { if (e.key === 'Enter') saveNewPin() }} />
             <div className="flex gap-2 mt-3">
-              <Button onClick={saveNewPin}>保存</Button>
-              <Button variant="ghost" onClick={() => setPinEditor(false)}>取消</Button>
+              <Button onClick={saveNewPin}>{T.save}</Button>
+              <Button variant="ghost" onClick={() => setPinEditor(false)}>{T.cancel}</Button>
             </div>
           </div>
         </div>
@@ -510,37 +525,37 @@ export default function App() {
     if (!dir) return
     try {
       const data = await setDir(dir)
-      if (data.ok) { showToast('目录已保存', 'ok'); setDirEditor(false); setInfo(await fetchInfo()) }
-      else showToast(data.detail || '保存失败', 'err')
+      if (data.ok) { showToast(T.dirSaved, 'ok'); setDirEditor(false); setInfo(await fetchInfo()) }
+      else showToast(data.detail || T.dirErr, 'err')
     } catch { showToast('网络错误', 'err') }
   }
 
   async function saveNewPin() {
     const input = document.querySelector('input[type="password"]') as HTMLInputElement
     const pin = input?.value.trim() || ''
-    if (!/^\d{6}$/.test(pin)) { showToast('PIN 必须是 6 位数字', 'err'); return }
+    if (!/^\d{6}$/.test(pin)) { showToast(T.pinErr, 'err'); return }
     try {
       const data = await setPin(pin)
       if (data.ok) { setCurrentPin(data.pin!); sessionStorage.setItem('fs_pin', data.pin!); showToast(`PIN 已修改为 ${data.pin}`, 'ok'); setPinEditor(false) }
-      else showToast(data.detail || '修改失败', 'err')
+      else showToast(data.detail || T.confirmFail, 'err')
     } catch { showToast('网络错误', 'err') }
   }
 }
 
 // ---- 角色选择弹层 ----
-function RoleOverlay({ onServer, onReceiver, pin }: { onServer: () => void; onReceiver: () => void; pin: string }) {
+function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; onReceiver: () => void; pin: string; T: typeof t.zh }) {
   return (
     <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
       <div className="bg-card border border-line rounded-2xl p-8 w-96 max-w-[90vw] animate-slide-up">
         <h2 className="text-xl font-bold mb-2">📁 File Shell</h2>
-        <p className="text-sm text-muted mb-6">选择你的角色</p>
+        <p className="text-sm text-muted mb-6">${T.selectRole}</p>
         <div className="space-y-3">
           <button onClick={onServer} className="w-full bg-accent text-bg rounded-xl px-4 py-4 text-left hover:bg-accent-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
             <div className="flex items-center gap-3">
               <span className="text-2xl">🖥️</span>
               <div>
-                <p className="font-semibold">服务器端</p>
-                <p className="text-xs opacity-80">开热点，提供文件共享</p>
+                <p className="font-semibold">${T.server}</p>
+                <p className="text-xs opacity-80">${T.serverDesc}</p>
               </div>
             </div>
           </button>
@@ -548,33 +563,33 @@ function RoleOverlay({ onServer, onReceiver, pin }: { onServer: () => void; onRe
             <div className="flex items-center gap-3">
               <span className="text-2xl">📱</span>
               <div>
-                <p className="font-semibold">接收端</p>
-                <p className="text-xs text-muted">连热点，接收文件</p>
+                <p className="font-semibold">${T.receiver}</p>
+                <p className="text-xs text-muted">${T.receiverDesc}</p>
               </div>
             </div>
           </button>
         </div>
-        <p className="text-xs text-muted mt-4">服务器 PIN：{pin || '—'}</p>
+        <p className="text-xs text-muted mt-4">${T.serverPin}：{pin || '—'}</p>
       </div>
     </div>
   )
 }
 
 // ---- PIN 输入弹层 ----
-function PinOverlay({ pin, setPin, error, onSubmit, onBack }: {
-  pin: string; setPin: (v: string) => void; error: string; onSubmit: () => void; onBack: () => void
+function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
+  pin: string; setPin: (v: string) => void; error: string; onSubmit: () => void; onBack: () => void; T: typeof t.zh
 }) {
   return (
     <div className="fixed inset-0 bg-bg/90 flex items-center justify-center z-[100] animate-fade-in">
       <div className="bg-card border border-line rounded-2xl p-8 w-80 max-w-[90vw] animate-slide-up">
-        <h2 className="text-lg font-bold mb-2">🔒 输入服务器 PIN</h2>
-        <p className="text-xs text-muted mb-4">向提供此地址的设备要 6 位 PIN</p>
+        <h2 className="text-lg font-bold mb-2">🔒 ${T.enterPin}</h2>
+        <p className="text-xs text-muted mb-4">${T.pinHint}</p>
         <Input type="password" inputMode="numeric" maxLength={6} placeholder="••••••" value={pin}
           onChange={e => setPin(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onSubmit() }} autoFocus />
         {error && <p className="text-xs text-err mt-2">{error}</p>}
         <div className="flex gap-2 mt-4">
-          <Button variant="ghost" onClick={onBack}>返回</Button>
-          <Button onClick={onSubmit}>进入</Button>
+          <Button variant="ghost" onClick={onBack}>{T.back}</Button>
+          <Button onClick={onSubmit}>{T.enter}</Button>
         </div>
       </div>
     </div>
