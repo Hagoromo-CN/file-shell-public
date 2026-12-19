@@ -332,10 +332,10 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-2xl mx-auto px-5 py-4 space-y-4">
+      <main className="max-w-3xl mx-auto px-5 py-4 space-y-3 sm:space-y-4">
         {/* 地址卡 */}
         {info && (
-          <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up">
+          <section className="card p-4 animate-fade-in-up">
             <h2 className="text-sm font-semibold mb-2">{T.addressTitle}</h2>
             <p className="text-xs text-muted mb-3">{T.addressHint}</p>
             {info.urls.length === 0 ? (
@@ -362,7 +362,7 @@ export default function App() {
 
         {/* 接收确认横幅 */}
         {pending && (
-          <section className="bg-card border border-accent rounded-xl p-4 animate-fade-in-up">
+          <section className="card border-accent p-4 animate-fade-in-up">
             <div className="flex items-center gap-3">
               <span className="text-2xl">📥</span>
               <div className="flex-1">
@@ -378,7 +378,7 @@ export default function App() {
         )}
 
         {/* 发送区 */}
-        <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up" style={{ animationDelay: '50ms' }}>
+        <section className="card p-4 animate-fade-in-up" style={{ animationDelay: '50ms' }}>
           <h2 className="text-sm font-semibold mb-3">{T.sendTitle}</h2>
           <label className="block border-2 border-dashed border-line rounded-xl p-6 text-center cursor-pointer hover:border-accent transition-colors">
             <input type="file" multiple className="hidden" onChange={e => addFiles(e.target.files || [])} />
@@ -421,7 +421,7 @@ export default function App() {
         </section>
 
         {/* 剪贴板 */}
-        <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up" style={{ animationDelay: '100ms' }}>
+        <section className="card p-4 animate-fade-in-up" style={{ animationDelay: '100ms' }}>
           <h2 className="text-sm font-semibold mb-2">📋 {T.clipboard}</h2>
           <textarea className="w-full bg-card-2 border border-line rounded-lg px-3 py-2 text-sm text-text placeholder:text-muted focus:border-accent focus:outline-none" rows={2} placeholder={T.clipPlaceholder}
             defaultValue={clipText} onChange={e => setClipText(e.target.value)} />
@@ -438,7 +438,7 @@ export default function App() {
         </section>
 
         {/* 已收到文件 */}
-        <section className="bg-card border border-line rounded-xl p-4 animate-fade-in-up" style={{ animationDelay: '150ms' }}>
+        <section className="card p-4 animate-fade-in-up" style={{ animationDelay: '150ms' }}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold">{T.receivedFiles} <span className="text-xs text-muted">({files.length})</span></h2>
           </div>
@@ -467,7 +467,7 @@ export default function App() {
         <Button variant="ghost" small onClick={() => setConsoleOpen(!consoleOpen)}>📋 {T.console}</Button>
       </footer>
       {consoleOpen && (
-        <div className="fixed bottom-0 left-0 right-0 h-60 bg-card border-t-2 border-line flex flex-col z-90 animate-slide-in-bottom shadow-2xl">
+        <div className="fixed bottom-0 left-0 right-0 h-64 bg-card border-t-2 border-line flex flex-col z-90 animate-slide-in-bottom shadow-2xl">
           <div className="flex items-center justify-between px-4 py-2 border-b border-line">
             <strong className="text-sm">📋 {T.consoleTitle}</strong>
             <div className="flex gap-2">
@@ -487,29 +487,36 @@ export default function App() {
       )}
 
       {/* 目录编辑器 */}
+      {/* 目录编辑器 - 底部 sheet */}
       {dirEditor && (
-        <div className="fixed inset-0 bg-bg/80 flex items-center justify-center z-[150] animate-fade-in" onClick={() => setDirEditor(false)}>
-          <div className="bg-card border border-line rounded-xl p-5 w-96 max-w-[90vw]" onClick={e => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold mb-3">${T.saveDir}</h3>
-            <Input placeholder="${T.dirPlaceholder}" defaultValue={info?.download_dir} onKeyDown={e => { if (e.key === 'Enter') saveDir()} } />
-            <div className="flex gap-2 mt-3">
-              <Button onClick={saveDir}>{T.save}</Button>
-              <Button variant="ghost" onClick={() => setDirEditor(false)}>{T.cancel}</Button>
+        <div className="sheet-overlay" onClick={() => setDirEditor(false)}>
+          <div className="sheet-panel" onClick={e => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="px-5 pb-6 pt-2">
+              <h3 className="text-base font-semibold mb-3">{T.saveDir}</h3>
+              <Input placeholder={T.dirPlaceholder} defaultValue={info?.download_dir} onKeyDown={e => { if (e.key === 'Enter') saveDir() }} />
+              <div className="flex gap-2 mt-3">
+                <Button onClick={saveDir}>{T.save}</Button>
+                <Button variant="ghost" onClick={() => setDirEditor(false)}>{T.cancel}</Button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* PIN 编辑器 */}
+      {/* PIN 编辑器 - 底部 sheet */}
       {pinEditor && (
-        <div className="fixed inset-0 bg-bg/80 flex items-center justify-center z-[150] animate-fade-in" onClick={() => setPinEditor(false)}>
-          <div className="bg-card border border-line rounded-xl p-5 w-80 max-w-[90vw]" onClick={e => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold mb-2">${T.savePin}</h3>
-            <p className="text-xs text-muted mb-3">${T.currentPin}：{currentPin}</p>
-            <Input type="password" inputMode="numeric" maxLength={6} placeholder="${T.newPin}" onKeyDown={e => { if (e.key === 'Enter') saveNewPin() }} />
-            <div className="flex gap-2 mt-3">
-              <Button onClick={saveNewPin}>{T.save}</Button>
-              <Button variant="ghost" onClick={() => setPinEditor(false)}>{T.cancel}</Button>
+        <div className="sheet-overlay" onClick={() => setPinEditor(false)}>
+          <div className="sheet-panel" onClick={e => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="px-5 pb-6 pt-2">
+              <h3 className="text-base font-semibold mb-2">{T.savePin}</h3>
+              <p className="text-xs text-muted mb-3">{T.currentPin}：{currentPin}</p>
+              <Input type="password" inputMode="numeric" maxLength={6} placeholder={T.newPin} onKeyDown={e => { if (e.key === 'Enter') saveNewPin() }} />
+              <div className="flex gap-2 mt-3">
+                <Button onClick={saveNewPin}>{T.save}</Button>
+                <Button variant="ghost" onClick={() => setPinEditor(false)}>{T.cancel}</Button>
+              </div>
             </div>
           </div>
         </div>
@@ -546,7 +553,7 @@ export default function App() {
 function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; onReceiver: () => void; pin: string; T: typeof t.zh }) {
   return (
     <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
-      <div className="bg-card border border-line rounded-2xl p-8 w-96 max-w-[90vw] animate-slide-up">
+      <div className="card p-8 w-96 max-w-[90vw] animate-slide-up">
         <h2 className="text-xl font-bold mb-2">📁 File Shell</h2>
         <p className="text-sm text-muted mb-6">${T.selectRole}</p>
         <div className="space-y-3">
@@ -581,7 +588,7 @@ function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
 }) {
   return (
     <div className="fixed inset-0 bg-bg/90 flex items-center justify-center z-[100] animate-fade-in">
-      <div className="bg-card border border-line rounded-2xl p-8 w-80 max-w-[90vw] animate-slide-up">
+      <div className="card p-8 w-80 max-w-[90vw] animate-slide-up">
         <h2 className="text-lg font-bold mb-2">🔒 ${T.enterPin}</h2>
         <p className="text-xs text-muted mb-4">${T.pinHint}</p>
         <Input type="password" inputMode="numeric" maxLength={6} placeholder="••••••" value={pin}
