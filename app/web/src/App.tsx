@@ -144,6 +144,7 @@ export default function App() {
     setRole('server')
   }
   const selectReceiver = () => {
+    sessionStorage.removeItem('fs_pin')   // 清掉服务器端的 PIN，强制重新输入远程服务器的 PIN
     setRole('receiver')
     // Android WebView 不支持 intent:// URL，提示手动打开 Wi-Fi 设置
     if (/Android/i.test(navigator.userAgent)) {
