@@ -5,8 +5,17 @@ import react from '@vitejs/plugin-react'
 // Tauri CLI 构建 APK 时自动先跑 vite build
 export default defineConfig({
   plugins: [react()],
+  base: '/static/',
   build: {
     outDir: '../../server/static',
     emptyOutDir: true,
+    assetsDir: '.',
+    rollupOptions: {
+      output: {
+        entryFileNames: 'app-[hash].js',
+        chunkFileNames: 'app-[hash].js',
+        assetFileNames: 'app-[hash].[ext]',
+      },
+    },
   },
 })

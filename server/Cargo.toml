@@ -29,12 +29,8 @@ hostname = "0.4"
 futures-util = "0.3"
 # channel 流的 ReceiverStream（下载流式读取用）
 tokio-stream = "0.1"
-# SHA-256 传输完整性校验（RustCrypto 审计实现；浏览器端 sha256.js 手写是因为
-# 热点场景不能引 CDN，Rust 依赖是编译期内置，用审计过的 crate 更安全）
+# SHA-256 传输完整性校验（RustCrypto 审计实现）
 sha2 = "0.10"
-# 编译期内嵌 static/ 目录（include_dir!）：APK 里不存在编译机的 H:\ 路径，
-# 内嵌后安卓/桌面同一套代码都能找到页面与静态资源
-include_dir = "0.7"
 
 [profile.release]
 # 保留调试符号，出问题时 cargo run --release 也能打栈
