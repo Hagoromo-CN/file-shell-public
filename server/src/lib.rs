@@ -69,13 +69,9 @@ pub fn sweep_stale_sessions() {
             }
             if let Ok(meta) = entry.metadata() {
                 if let Ok(mtime) = meta.modified() {
-                    if let Ok(age) = mtime.duration_since(SystemTime::now()) {
-                        let age = if age.as_secs_f64() > ttl {
-                            age.as_secs_f64() - ttl
-                        } else {
-                            0.0
-                        };
-                        if age + ttl < now {
+                    // now - mtime = 文件距今多少秒（duration_since 要求 self >= earlier）
+                    if let Ok(age) = SystemTime::now().duration_since(mtime) {
+                        if age.as_secs_f64() > ttl {
                             let _ = std::fs::remove_dir_all(&path);
                         }
                     }

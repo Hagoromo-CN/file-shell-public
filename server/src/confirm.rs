@@ -199,7 +199,13 @@ pub async fn confirm(
         let mut landed = Vec::new();
         let mut corrupted = Vec::new();
         for f in &m.files {
-            let staged = dir.join(&f.name);
+            // 暂存名与 api.rs upload 对齐：文件夹传输用扁平化路径（"/" → "__"），
+            // 单文件用原始文件名。否则 confirm 找不到暂存文件。
+            let staged_name = match &f.path {
+                Some(p) if p.contains('/') => p.split('/').collect::<Vec<_>>().join("__"),
+                _ => f.name.clone(),
+            };
+            let staged = dir.join(&staged_name);
             if staged.is_file() {
                 // SHA-256 复验（发送方带了哈希才验）
                 if let Some(expected) = &f.sha256 {
@@ -363,17 +369,14 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 /// 清单里还挂着这个会话吗（commit 后从清单摘掉）。
-pub fn detach_session(request_id: &str, session: &str) {    if let Ok(dir) = std::fs::read_dir(pending_root()) {
-        for entry in dir.flatten() {
-            if entry.file_name().to_string_lossy() != request_id {
-                continue;
-            }
-            let path = entry.path().join("manifest.json");
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                if let Ok(mut m) = serde_json::from_str::<Manifest>(&text) {
-                    m.sessions.retain(|s| s != session);
-                    let _ = std::fs::write(&path, serde_json::to_string_pretty(&m).unwrap());
-                }
+pub fn detach_session(request_id: &str, session: &str) {
+    // 直接构造路径（pending_dir 已校验 request_id 格式）
+    if let Ok(dir) = pending_dir(request_id) {
+        let path = dir.join("manifest.json");
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(mut m) = serde_json::from_str::<Manifest>(&text) {
+                m.sessions.retain(|s| s != session);
+                let _ = std::fs::write(&path, serde_json::to_string_pretty(&m).unwrap());
             }
         }
     }
