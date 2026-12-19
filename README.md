@@ -1,7 +1,7 @@
 # File Shell 📁
 
-**局域网跨设备文件互传工具** · `v0.12.6` (preview)
-**Cross-Device File Transfer over LAN** · `v0.12.6` (preview)
+**局域网跨设备文件互传工具** · `v0.12.7` (preview)
+**Cross-Device File Transfer over LAN** · `v0.12.7` (preview)
 
 > 本文档为中文版；英文版见下方 [English](#english) 章节。
 

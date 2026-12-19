@@ -722,6 +722,18 @@ function sessionKey(file, path) {
 async function sendFiles() {
   if (!pending.length) return;
 
+  // 先验证 PIN（避免算 SHA-256 期间 UI 卡死后才报 403）
+  try {
+    const check = await fsFetch('/api/files');
+    if (!check.ok) {
+      setStatus('❌ PIN 无效，请先修改 PIN 或重新输入', 'err');
+      return;
+    }
+  } catch {
+    setStatus('❌ 网络错误，无法发送', 'err');
+    return;
+  }
+
   const entries = pending.slice();          // 拷一份，避免传输中用户又改了队列
   const files = entries.map((e) => e.file);
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);

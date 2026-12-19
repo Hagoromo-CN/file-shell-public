@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "file-shell"
-version = "0.12.6"
+version = "0.12.7"
 dependencies = [
  "axum",
  "futures-util",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "file-shell-app"
-version = "0.12.6"
+version = "0.12.7"
 dependencies = [
  "file-shell",
  "tauri",
