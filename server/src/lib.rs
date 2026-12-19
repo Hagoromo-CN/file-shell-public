@@ -242,6 +242,7 @@ pub fn build_router(port: u16) -> Router {
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
         .route("/api/pin", get(api_pin))
+        .route("/api/logs", get(logger::api_logs))
         .route(
             "/api/pin/set",
             post(api_pin_set).layer(pin_gate.clone()),

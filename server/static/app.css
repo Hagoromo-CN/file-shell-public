@@ -685,6 +685,54 @@ main {
   white-space: nowrap;
 }
 
+/* ---- 控制台面板 ---- */
+.console-panel {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 240px;
+  background: var(--card);
+  border-top: 2px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  z-index: 90;
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.15);
+}
+
+.console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.console-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.console-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 16px;
+  font-family: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.console-line {
+  white-space: pre-wrap;
+  word-break: break-all;
+  padding: 1px 0;
+}
+
+.console-line.lvl-error { color: var(--err); }
+.console-line.lvl-debug { color: var(--muted); }
+.console-line.lvl-info  { color: var(--text); }
+
 /*
  * hidden 属性必须始终生效！
  * 类规则里的 display:flex / display:grid 会覆盖浏览器默认样式里的
