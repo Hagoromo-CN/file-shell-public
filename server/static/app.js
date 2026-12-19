@@ -22,6 +22,9 @@ const dom = {
   hostLabel:   $('hostLabel'),
   addressList: $('addressList'),
   dirLabel:    $('dirLabel'),
+  hotspotInfo: $('hotspotInfo'),
+  hotspotSsid: $('hotspotSsid'),
+  hotspotPwd:  $('hotspotPwd'),
   dropzone:    $('dropzone'),
   fileInput:   $('fileInput'),
   dropHint:    $('dropHint'),
@@ -32,6 +35,7 @@ const dom = {
   progressWrap:$('progressWrap'),
   progressFill:$('progressFill'),
   progressText:$('progressText'),
+  speedText:   $('speedText'),
   statusText:  $('statusText'),
   fileList:    $('fileList'),
   fileCount:   $('fileCount'),
@@ -202,6 +206,28 @@ function selectReceiverRole() {
   } else {
     showPinOverlay();
   }
+  // Android：用 intent URL 跳转 Wi-Fi 热点设置页（WebView 内跳转，不需要 JNI）
+  if (isAndroid()) {
+    window.location.href = 'intent://#Intent;action=android.settings.WIFI_SETTINGS;end';
+  }
+}
+
+/** 是否运行在 Android Tauri 壳里 */
+function isAndroid() {
+  try {
+    return /Android/i.test(navigator.userAgent || '')
+      && typeof window.__TAURI_INTERNALS__ !== 'undefined';
+  } catch { return false; }
+}
+
+/** Tauri invoke 封装（非 Tauri 环境返回 null） */
+async function invoke(cmd, args) {
+  try {
+    if (typeof window.__TAURI_INTERNALS__ !== 'undefined') {
+      return await window.__TAURI_INTERNALS__.invoke(cmd, args || {});
+    }
+  } catch { /* 忽略 */ }
+  return null;
 }
 
 function showPinOverlay() {
@@ -299,11 +325,20 @@ async function saveDir() {
       loadInfo();          // 刷新"收到的文件保存在"提示
       loadFiles();         // 新目录的文件列表
     } else {
-      alert(data.detail || '目录保存失败');
+      showToast(data.detail || '目录保存失败', 'err');
     }
   } catch {
-    alert('网络错误，目录保存失败');
+    showToast('网络错误，目录保存失败', 'err');
   }
+}
+
+/** 通用 toast 提示（替代 alert —— 安卓 WebView 不支持 alert） */
+function showToast(message, kind = '') {
+  dom.doneToast.textContent = message;
+  dom.doneToast.className = `done-toast ${kind}`.trim();
+  dom.doneToast.hidden = false;
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => { dom.doneToast.hidden = true; }, 3000);
 }
 
 // ---------------------------------------------------------------- PIN 修改
@@ -320,7 +355,7 @@ function openPinEditor() {
 async function savePin() {
   const pin = dom.pinNew.value.trim();
   if (!/^\d{6}$/.test(pin)) {
-    alert('PIN 必须是 6 位数字');
+    showToast('PIN 必须是 6 位数字', 'err');
     return;
   }
   try {
@@ -335,12 +370,12 @@ async function savePin() {
       dom.pinDisplay.textContent = data.pin;
       sessionStorage.setItem('fs_pin', data.pin);   // 本机接收端同步用新 PIN
       dom.pinEditor.hidden = true;
-      alert(`PIN 已修改为 ${data.pin}`);
+      showToast(`PIN 已修改为 ${data.pin}`, 'ok');
     } else {
-      alert(data.detail || 'PIN 修改失败');
+      showToast(data.detail || 'PIN 修改失败', 'err');
     }
   } catch {
-    alert('网络错误，PIN 修改失败');
+    showToast('网络错误，PIN 修改失败', 'err');
   }
 }
 
@@ -355,6 +390,17 @@ async function loadInfo() {
     dom.hostLabel.textContent = `本机：${info.hostname} · 端口 ${info.port}`;
     dom.dirLabel.textContent = `收到的文件保存在：${info.download_dir}`;
     window.__currentDir = info.download_dir;   // 目录编辑器预填
+
+    // Android：读取本机热点 SSID 和密码，显示在首页
+    if (isAndroid()) {
+      invoke('get_hotspot_info').then((info) => {
+        if (info && info.enabled && info.ssid) {
+          dom.hotspotInfo.hidden = false;
+          dom.hotspotSsid.textContent = `名称：${info.ssid}`;
+          dom.hotspotPwd.textContent = `密码：${info.password || '（未设置）'}`;
+        }
+      }).catch(() => {});
+    }
 
     if (!info.urls.length) {
       dom.addressList.innerHTML =
@@ -577,7 +623,10 @@ async function requestUpload(entries) {
     manifest.push({
       name: entry.file.name,
       size: entry.file.size,
-      sha256: await SHA256.fileHex(entry.file),
+      sha256: await SHA256.fileHex(entry.file, (p) => {
+        // 显示哈希计算进度（大文件不卡 UI）
+        setStatus(`正在计算校验和（${manifest.length + 1}/${entries.length}）… ${Math.round(p * 100)}%`);
+      }),
       // 文件夹传输的相对路径（"vacation/photo.jpg"）；单文件为空
       path: entry.path || undefined,
     });
@@ -589,8 +638,13 @@ async function requestUpload(entries) {
   });
   if (!res.ok) throw new Error(`报备失败（HTTP ${res.status}）`);
   const data = await res.json();
+  // 记录自建 request_id，轮询时不显示自己的报备（服务器不会收到自己发的文件）
+  selfRequestIds.add(data.request_id);
   return data.request_id;
 }
+
+/** 本机发出的报备请求 ID 集合（轮询时过滤掉自己创建的） */
+const selfRequestIds = new Set();
 
 /** 单发上传（小文件快路径）：数据进暂存区，等接收方确认。 */
 function sendSingle(file, path, requestId, onProgress) {
@@ -828,6 +882,13 @@ function setProgress(ratio, extra) {
   const percent = Math.max(0, Math.min(1, ratio)) * 100;
   dom.progressFill.style.width = `${percent}%`;
   dom.progressText.textContent = extra ? `${percent.toFixed(0)}% · ${extra}` : `${percent.toFixed(0)}%`;
+  // 速度显示
+  if (extra) {
+    dom.speedText.hidden = false;
+    dom.speedText.textContent = extra;
+  } else {
+    dom.speedText.hidden = true;
+  }
 }
 
 // ---------------------------------------------------------------- 已收到文件列表
@@ -895,7 +956,7 @@ async function pollPending() {
     const res = await fsFetch('/api/upload/requests');
     if (!res.ok) return;
     const data = await res.json();
-    const requests = data.requests || [];
+    const requests = (data.requests || []).filter(r => !selfRequestIds.has(r.id));
     if (!requests.length) {
       if (!dom.pendingBox.hidden) dom.pendingBox.hidden = true;
       return;
