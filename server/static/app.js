@@ -889,6 +889,12 @@ function setProgress(ratio, extra) {
   } else {
     dom.speedText.hidden = true;
   }
+  // 流光动画：传输中加 transferring class，完成后移除
+  if (ratio > 0 && ratio < 1) {
+    dom.progressFill.classList.add('transferring');
+  } else {
+    dom.progressFill.classList.remove('transferring');
+  }
 }
 
 // ---------------------------------------------------------------- 已收到文件列表
@@ -907,9 +913,11 @@ async function loadFiles() {
     }
 
     dom.fileList.innerHTML = '';
-    data.files.forEach((file) => {
+    data.files.forEach((file, index) => {
       const row = document.createElement('div');
       row.className = 'file-row';
+      // 交错淡入：每项延迟 50ms
+      row.style.animationDelay = `${index * 50}ms`;
 
       const icon = document.createElement('span');
       icon.className = 'f-icon';

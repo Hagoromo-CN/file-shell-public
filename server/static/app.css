@@ -759,6 +759,110 @@ main {
 .console-line.lvl-debug { color: var(--muted); }
 .console-line.lvl-info  { color: var(--text); }
 
+/* ---- 动画关键帧 ---- */
+
+/* 弹层淡入 */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* PIN 弹层从底部滑入 */
+@keyframes slideUp {
+  from { transform: translateY(40px); opacity: 0; }
+  to   { transform: translateY(0);   opacity: 1; }
+}
+
+/* 卡片/列表项淡入上移 */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* toast 弹性弹出 */
+@keyframes toastIn {
+  0%   { opacity: 0; transform: translate(-50%, 20px) scale(0.9); }
+  60%  { opacity: 1; transform: translate(-50%, -4px) scale(1.02); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+/* 进度条流光 */
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+/* 控制台面板从底部滑入 */
+@keyframes slideInBottom {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+
+/* 旋转（加载中） */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ---- 动画应用到元素 ---- */
+
+/* 弹层淡入 */
+.pin-overlay:not([hidden]) .pin-card,
+.role-overlay:not([hidden]) .pin-card {
+  animation: slideUp 0.3s ease-out;
+}
+
+/* 按钮 hover 微缩放 */
+.btn:not(:disabled):hover {
+  transform: scale(1.02);
+  transition: transform 0.15s ease, background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+/* 地址行展开/收起 */
+.addr-row {
+  transition: background 0.15s, border-color 0.15s, padding 0.2s ease;
+}
+
+/* 进度条流光（传输中） */
+.progress-fill {
+  background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent));
+  background-size: 200% 100%;
+  transition: width 0.3s ease;
+}
+
+.progress-fill.transferring {
+  animation: shimmer 1.5s linear infinite;
+}
+
+/* toast 弹性弹出 */
+.done-toast:not([hidden]) {
+  animation: toastIn 0.35s ease-out;
+}
+
+/* 控制台面板滑入 */
+.console-panel:not([hidden]) {
+  animation: slideInBottom 0.25s ease-out;
+}
+
+/* 列表项淡入上移 */
+.file-row {
+  animation: fadeInUp 0.25s ease-out;
+}
+
+/* 加载旋转 */
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
 /*
  * hidden 属性必须始终生效！
  * 类规则里的 display:flex / display:grid 会覆盖浏览器默认样式里的
