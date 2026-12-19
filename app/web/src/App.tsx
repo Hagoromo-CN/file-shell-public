@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+﻿import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Button } from './components/ui/Button'
 import { Input } from './components/ui/Input'
 import { Toast, showToast } from './components/ui/Toast'
@@ -173,78 +173,40 @@ export default function App() {
     setQueue(q => [...q, ...entries])
   }
 
-  const sendFiles = async () => {
-    if (!queue.length || sending) return
-    // 先验证 PIN
-    try {
-      const check = await fsFetch('/api/files')
-      if (!check.ok) { showToast('PIN 无效', 'err'); return }
-    } catch { showToast('网络错误', 'err'); return }
-
-    setSending(true)
-    setProgress(0)
-    setStatusText(`正在报备 ${queue.length} 个文件…`)
-
-    // 速度统计
-    const totalBytes = queue.reduce((sum, e) => sum + e.file.size, 0)
-    speedRef.current = { lastBytes: 0, lastTime: Date.now(), startedAt: Date.now() }
-    setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
-
-    // 简化：直接报备 + 单发（小文件快路径）
-    try {
-      const manifest = queue.map(e => ({ name: e.file.name, size: e.file.size, path: e.path || undefined }))
-      const requestId = await requestUpload(manifest)
-      selfRequestIds.current.add(requestId)
-
-      // 单发上传（简化版：大文件走分块）
-      for (const entry of queue) {
-        if (entry.file.size >= CHUNK_THRESHOLD) {
-          await sendChunked(entry.file, entry.path, requestId)
-        } else {
-          await sendSingle(entry.file, entry.path, requestId)
+  // ---- Send functions (function declarations, hoisted) ----
+  function sendSingle(file: File, path: string, requestId: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const form = new FormData()
+      form.append('request', requestId)
+      const stagedName = path ? path.split('/').join('__') : file.name
+      form.append('files', file, stagedName)
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', '/api/upload')
+      xhr.setRequestHeader('x-pin', currentPin())
+      xhr.upload.addEventListener('progress', e => {
+        if (e.lengthComputable) {
+          const now = Date.now()
+          const delta = (e.loaded - speedRef.current.lastBytes) / 1048576
+          const dt = (now - speedRef.current.lastTime) / 1000
+          if (dt > 0.3 && delta > 0) {
+            setSpeedStats(s => ({
+              current: delta / dt,
+              average: (s.totalBytes + e.loaded) / 1048576 / ((now - speedRef.current.startedAt) / 1000),
+              totalBytes: s.totalBytes + delta * 1048576,
+            }))
+            speedRef.current.lastBytes = e.loaded
+            speedRef.current.lastTime = now
+          }
+          setProgress((e.loaded / e.total) * 100)
         }
-      }
-      setStatusText(`✅ 已发送 ${queue.length} 个文件，等待对方确认`)
-      showToast(`${queue.length} 个文件已发送`, 'ok')
-    } catch (e: any) {
-      setStatusText(`❌ 发送失败：${e.message}`)
-      showToast(`发送失败：${e.message}`, 'err')
-    }
-    setSending(false)
-    setQueue([])
+      })
+      xhr.addEventListener('load', () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`HTTP ${xhr.status}`)) })
+      xhr.addEventListener('error', () => reject(new Error('网络错误')))
+      xhr.send(form)
+    })
   }
 
-  const sendSingle = (file: File, path: string, requestId: string) => new Promise<void>((resolve, reject) => {
-    const form = new FormData()
-    form.append('request', requestId)
-    const stagedName = path ? path.split('/').join('__') : file.name
-    form.append('files', file, stagedName)
-    const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/upload')
-    xhr.setRequestHeader('x-pin', currentPin())
-    xhr.upload.addEventListener('progress', e => {
-      if (e.lengthComputable) {
-        const now = Date.now()
-        const delta = (e.loaded - speedRef.current.lastBytes) / 1048576
-        const dt = (now - speedRef.current.lastTime) / 1000
-        if (dt > 0.3 && delta > 0) {
-          setSpeedStats(s => ({
-            current: delta / dt,
-            average: (s.totalBytes + e.loaded) / 1048576 / ((now - speedRef.current.startedAt) / 1000),
-            totalBytes: s.totalBytes + delta * 1048576,
-          }))
-          speedRef.current.lastBytes = e.loaded
-          speedRef.current.lastTime = now
-        }
-        setProgress((e.loaded / e.total) * 100)
-      }
-    })
-    xhr.addEventListener('load', () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`HTTP ${xhr.status}`)) })
-    xhr.addEventListener('error', () => reject(new Error('网络错误')))
-    xhr.send(form)
-  })
-
-  const sendChunked = async (file: File, path: string, requestId: string) => {
+  async function sendChunked(file: File, path: string, requestId: string) {
     const total = Math.ceil(file.size / CHUNK_SIZE)
     for (let i = 0; i < total; i++) {
       const blob = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size))
@@ -291,15 +253,49 @@ export default function App() {
         xhr.addEventListener('error', () => reject(new Error('网络错误')))
         xhr.send(form)
       })
-      setProgress(((i + 1) / total) * 100)
     }
-    // commit
     const form = new FormData()
     form.append('session', `chunk_${Date.now()}`)
     form.append('filename', file.name)
     form.append('size', String(file.size))
     form.append('total', String(total))
     await fsFetch('/api/upload/commit', { method: 'POST', body: form })
+  }
+
+  const sendFiles = async () => {
+    if (!queue.length || sending) return
+    try {
+      const check = await fsFetch('/api/files')
+      if (!check.ok) { showToast(T.pinInvalid, 'err'); return }
+    } catch { showToast(T.netErr, 'err'); return }
+
+    setSending(true)
+    setProgress(0)
+    setStatusText(`正在报备 ${queue.length} 个文件…`)
+
+    speedRef.current = { lastBytes: 0, lastTime: Date.now(), startedAt: Date.now() }
+    setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
+
+    try {
+      const manifest = queue.map(e => ({ name: e.file.name, size: e.file.size, path: e.path || undefined }))
+      const requestId = await requestUpload(manifest)
+      selfRequestIds.current.add(requestId)
+
+      for (const entry of queue) {
+        if (entry.file.size >= CHUNK_THRESHOLD) {
+          await sendChunked(entry.file, entry.path, requestId)
+        } else {
+          await sendSingle(entry.file, entry.path, requestId)
+        }
+      }
+      setStatusText(`✅ 已发送 ${queue.length} 个文件，等待对方确认`)
+      showToast(T.filesSent(queue.length), 'ok')
+    } catch (e: any) {
+      setStatusText(`❌ 发送失败：${e.message}`)
+      showToast(T.sendingFail(e.message), 'err')
+    }
+    setSending(false)
+    setQueue([])
   }
 
   // ---- 接收确认 ----
