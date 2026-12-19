@@ -710,7 +710,7 @@ async function sendChunked(file, path, requestId, onProgress) {
   const data = await res.json();
 
   // 传完了，清掉会话记录（下次同名新文件是全新传输）
-  try { localStorage.removeItem(sessionKey(file)); } catch { /* 忽略 */ }
+  try { localStorage.removeItem(sessionKey(file, path)); } catch { /* 忽略 */ }
   return data;
 }
 
