@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Button } from './components/ui/Button'
 import { Input } from './components/ui/Input'
 import { Toast, showToast } from './components/ui/Toast'
+import { SpeedGauge } from './components/SpeedGauge'
 import {
   fetchInfo, fetchPin, fetchFiles, fetchPending, confirmRequest,
   requestUpload, setPin, setDir, fetchLogs, sendClipboard, fetchClipboard,
@@ -68,6 +69,9 @@ export default function App() {
   const [progress, setProgress] = useState(0)
   const [speed, setSpeed] = useState('')
   const [statusText, setStatusText] = useState('')
+  // 速度统计
+  const [speedStats, setSpeedStats] = useState({ current: 0, average: 0, totalBytes: 0 })
+  const speedRef = useRef({ lastBytes: 0, lastTime: 0, startedAt: 0 })
 
   // 控制台
   const [consoleOpen, setConsoleOpen] = useState(false)
@@ -165,6 +169,11 @@ export default function App() {
     setProgress(0)
     setStatusText(`正在报备 ${queue.length} 个文件…`)
 
+    // 速度统计
+    const totalBytes = queue.reduce((sum, e) => sum + e.file.size, 0)
+    speedRef.current = { lastBytes: 0, lastTime: Date.now(), startedAt: Date.now() }
+    setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
+
     // 简化：直接报备 + 单发（小文件快路径）
     try {
       const manifest = queue.map(e => ({ name: e.file.name, size: e.file.size, path: e.path || undefined }))
@@ -198,7 +207,21 @@ export default function App() {
     xhr.open('POST', '/api/upload')
     xhr.setRequestHeader('x-pin', currentPin())
     xhr.upload.addEventListener('progress', e => {
-      if (e.lengthComputable) setProgress((e.loaded / e.total) * 100)
+      if (e.lengthComputable) {
+        const now = Date.now()
+        const delta = (e.loaded - speedRef.current.lastBytes) / 1048576
+        const dt = (now - speedRef.current.lastTime) / 1000
+        if (dt > 0.3 && delta > 0) {
+          setSpeedStats(s => ({
+            current: delta / dt,
+            average: (s.totalBytes + e.loaded) / 1048576 / ((now - speedRef.current.startedAt) / 1000),
+            totalBytes: s.totalBytes + delta * 1048576,
+          }))
+          speedRef.current.lastBytes = e.loaded
+          speedRef.current.lastTime = now
+        }
+        setProgress((e.loaded / e.total) * 100)
+      }
     })
     xhr.addEventListener('load', () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`HTTP ${xhr.status}`)) })
     xhr.addEventListener('error', () => reject(new Error('网络错误')))
@@ -219,10 +242,36 @@ export default function App() {
       form.append('total', String(total))
       form.append('chunk', blob, `${file.name}.part${i}`)
       await new Promise<void>((resolve, reject) => {
+        const chunkStart = Date.now()
         const xhr = new XMLHttpRequest()
         xhr.open('POST', '/api/upload/chunk')
         xhr.setRequestHeader('x-pin', currentPin())
-        xhr.addEventListener('load', () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`HTTP ${xhr.status}`)) })
+        xhr.upload.addEventListener('progress', e => {
+          if (e.lengthComputable) {
+            const now = Date.now()
+            const delta = (e.loaded - speedRef.current.lastBytes) / 1048576
+            const dt = (now - speedRef.current.lastTime) / 1000
+            if (dt > 0.3 && delta > 0) {
+              setSpeedStats(s => ({
+                current: delta / dt,
+                average: (s.totalBytes + e.loaded) / 1048576 / ((now - speedRef.current.startedAt) / 1000),
+                totalBytes: s.totalBytes + delta * 1048576,
+              }))
+              speedRef.current.lastBytes = e.loaded
+              speedRef.current.lastTime = now
+            }
+            setProgress(((i * CHUNK_SIZE + e.loaded) / file.size) * 100)
+          }
+        })
+        xhr.addEventListener('load', () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            const elapsed = (Date.now() - chunkStart) / 1000
+            if (elapsed > 0 && CHUNK_SIZE / 1048576 / elapsed > 0) {
+              setSpeedStats(s => ({ ...s, current: CHUNK_SIZE / 1048576 / elapsed }))
+            }
+            resolve()
+          } else reject(new Error(`HTTP ${xhr.status}`))
+        })
         xhr.addEventListener('error', () => reject(new Error('网络错误')))
         xhr.send(form)
       })
@@ -344,7 +393,13 @@ export default function App() {
               <div className="h-2 bg-card-2 rounded-full overflow-hidden">
                 <div className={`h-full rounded-full transition-all duration-300 ${progress > 0 && progress < 100 ? 'progress-shimmer' : 'bg-accent'}`} style={{ width: `${progress}%` }} />
               </div>
-              <p className="text-xs text-muted mt-1">{progress.toFixed(0)}%{speed ? ` · ${speed}` : ''}</p>
+              <SpeedGauge
+                current={speedStats.current}
+                average={speedStats.average}
+                totalBytes={speedStats.totalBytes}
+                active={sending}
+              />
+              <p className="text-xs text-muted mt-1">{progress.toFixed(0)}%</p>
             </div>
           )}
           {statusText && <p className="text-sm mt-2">{statusText}</p>}
