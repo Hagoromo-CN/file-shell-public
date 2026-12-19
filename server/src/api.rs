@@ -22,7 +22,7 @@ use crate::{api_error, headers, AppState};
 // File names change with each Vite build (hashes), so update these after `npm run build`.
 // build.rs approach didn't work due to include! path issues on Windows.
 const INDEX_HTML: &[u8] = include_bytes!("../static/index.html");
-const APP_JS: &[u8] = include_bytes!("../static/app-zcilZ_5T.js");
+const APP_JS: &[u8] = include_bytes!("../static/app-9ipssiV7.js");
 const APP_CSS: &[u8] = include_bytes!("../static/app-BB4y4kLo.css");
 
 static FILE_MAP: OnceLock<HashMap<String, &'static [u8]>> = OnceLock::new();
@@ -31,7 +31,7 @@ fn file_map() -> &'static HashMap<String, &'static [u8]> {
     FILE_MAP.get_or_init(|| {
         let mut m = HashMap::new();
         m.insert("index.html".to_string(), INDEX_HTML);
-        m.insert("app-zcilZ_5T.js".to_string(), APP_JS);
+        m.insert("app-9ipssiV7.js".to_string(), APP_JS);
         m.insert("app-BB4y4kLo.css".to_string(), APP_CSS);
         m
     })
