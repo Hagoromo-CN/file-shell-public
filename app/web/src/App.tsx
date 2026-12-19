@@ -340,8 +340,8 @@ export default function App() {
         {/* 地址卡 */}
         {info && (
           <section className="card p-4 animate-fade-in-up">
-            <h2 className="text-sm font-semibold mb-2">{T.addressTitle}</h2>
-            <p className="text-xs text-muted mb-3">{T.addressHint}</p>
+            <h2 className="text-sm font-semibold mb-2">{role === 'server' ? T.addressTitle : T.addrTitleReceiver}</h2>
+            <p className="text-xs text-muted mb-3">{role === 'server' ? T.addressHint : T.addrHintReceiver}</p>
             {info.urls.length === 0 ? (
               <p className="text-xs text-muted">{T.noAddress}</p>
             ) : (
@@ -355,12 +355,12 @@ export default function App() {
                 ))}
               </div>
             )}
-            <p className="text-xs text-muted mt-3">{T.pinLabel}：<strong className="text-accent">{currentPin}</strong></p>
+            <p className="text-xs text-muted mt-3">{role === 'server' ? T.pinLabelServer : T.pinLabelReceiver}：<strong className="text-accent">{currentPin}</strong></p>
             <div className="flex gap-2 mt-2">
               {role === 'server' && <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>}
               <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>
             </div>
-            <p className="text-xs text-muted mt-2">{T.dirLabel || ''}{info.download_dir}</p>
+            {role === 'server' && <p className="text-xs text-muted mt-2">{T.dirLabel}{info.download_dir}</p>}
           </section>
         )}
 
