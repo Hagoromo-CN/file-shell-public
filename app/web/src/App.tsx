@@ -138,6 +138,8 @@ export default function App() {
 
   // ---- 角色选择 ----
   const selectServer = async () => {
+    sessionStorage.removeItem('fs_pin')   // 清掉接收端的 PIN
+    setFiles([]); setQueue([]); setPending(null); setProgress(0); setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
     let pin = currentPin
     if (!pin) { try { pin = await fetchPin(); setCurrentPin(pin) } catch {} }
     sessionStorage.setItem('fs_pin', pin)
@@ -145,6 +147,7 @@ export default function App() {
   }
   const selectReceiver = () => {
     sessionStorage.removeItem('fs_pin')   // 清掉服务器端的 PIN，强制重新输入远程服务器的 PIN
+    setFiles([]); setQueue([]); setPending(null); setProgress(0); setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
     setRole('receiver')
     // Android WebView 不支持 intent:// URL，提示手动打开 Wi-Fi 设置
     if (/Android/i.test(navigator.userAgent)) {
@@ -354,7 +357,7 @@ export default function App() {
             )}
             <p className="text-xs text-muted mt-3">{T.pinLabel}：<strong className="text-accent">{currentPin}</strong></p>
             <div className="flex gap-2 mt-2">
-              <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>
+              {role === 'server' && <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>}
               <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>
             </div>
             <p className="text-xs text-muted mt-2">{T.dirLabel || ''}{info.download_dir}</p>
