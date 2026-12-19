@@ -30,8 +30,7 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 
 - 🔐 **PIN 门禁**：全部数据接口要求 6 位 PIN（`x-pin` 请求头），接入控制
   与操作权限分离；服务端 PIN 持久化，重启不变，便于当面分享
-- 📷 **二维码直连**：手写纯 JS 编码器（字节模式 / 纠错级别 L / 版本 1–10），
-  扫码即达，无需手输 IP
+- 📷 **二维码直连**：扫码即达，无需手输 IP
 - ♻️ **断点续传**：大文件（≥8MB）走 2MB 分片通道；分片独立落盘、状态可查，
   页面刷新或断线重连后自动跳过已收分片；单片失败自动重试
 - ✅ **接收方确认**：发送前报备清单，数据进入暂存区；接收方确认接受后
@@ -44,7 +43,7 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 - 🔔 **传输完成通知**：应用内提示 + 系统通知（非安全上下文自动降级）+
   后台标题闪烁
 - 🌊 **流式 I/O**：上传、下载、拼接全程分块处理，4GB 文件内存占用恒定
-- 🏠 **纯本地资源**：CSS / JS / 二维码 / 哈希全部本地生成，无 CDN 依赖，
+- 🏠 **纯本地资源**：CSS / JS / 二维码全部本地生成，无 CDN 依赖，
   热点无外网场景可用
 - 📝 **结构化日志**：HTTP 请求（method / path / status / 耗时）、错误、
   调试日志落盘到 `.logs/`；设 `FILE_SHELL_DEBUG=1` 开启详细模式
@@ -66,7 +65,7 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 后端 | **Rust + axum + tokio** | 单一二进制，可直接嵌入 Tauri，桌面与移动端复用同一套代码 |
-| 前端 | 原生 JavaScript（零依赖） | XHR 上传进度、canvas 二维码、流式哈希、localStorage 续传会话 |
+| 前端 | **React 19 + Vite + Tailwind CSS** | 组件化 UI，类型安全，Vite 构建产物由 Rust `include_dir!` 内嵌 |
 | 桌面壳 | **Tauri 2** | 系统 WebView（WebView2 / WKWebView / WebKitGTK），替代自带 Chromium 的 Electron |
 | 安装器 | NSIS（Windows） | currentUser 模式免管理员，自动引导 WebView2 运行时 |
 
@@ -228,7 +227,7 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
 ## ✨ Features
 
 - 🔐 **PIN gate** — every data endpoint requires a 6-digit PIN (`x-pin` header); the server PIN persists across restarts so you can share it verbally
-- 📷 **QR direct-connect** — hand-written pure-JS encoder (byte mode / ECC-L / versions 1–10); scan, done — no typing IPs
+- 📷 **QR direct-connect** — scan, done — no typing IPs
 - ♻️ **Resumable uploads** — files ≥8MB go through a 2MB chunk channel; chunks land independently, progress is queryable, refreshes/reconnects skip what's arrived; failed chunks retry automatically
 - ✅ **Receiver confirmation** — senders register a manifest first; data sits in staging until the receiver accepts it — strangers can't dump files into your folder
 - 🔏 **SHA-256 integrity** — sender computes a streaming hash, server re-verifies on confirm; corrupted files are rejected and reported
@@ -257,7 +256,7 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
 | Layer | Choice | Why |
 |---|---|---|
 | 🦀 Backend | **Rust + axum + tokio** | One binary, embeddable in Tauri — desktop & mobile share the same code |
-| 🌐 Frontend | Vanilla JS (zero deps) | XHR upload progress, canvas QR, streaming hash, localStorage sessions |
+| 🌐 Frontend | **React 19 + Vite + Tailwind CSS** | Component-based UI, type-safe, build output embedded via Rust `include_dir!` |
 | 🪟 Desktop shell | **Tauri 2** | System WebView (WebView2 / WKWebView / WebKitGTK) — no bundled Chromium |
 | 💿 Installer | NSIS (Windows) | currentUser mode (no admin) + auto WebView2 bootstrapper |
 
