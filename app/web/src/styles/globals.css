@@ -2,15 +2,56 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ---- 基础样式 ---- */
+/* ---- FlClash-inspired design system ---- */
+/* Material You + Apple-style: continuous curvature, card shadows, bottom sheets */
+
 body {
   margin: 0;
   background: #0f1115;
   color: #e8eaf0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* ---- 动画 ---- */
+/* ---- Continuous curvature corners (larger radius) ---- */
+.card {
+  border-radius: 16px;
+  background: #171a21;
+  border: 1px solid #2a2f3a;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.08);
+}
+
+/* ---- Bottom sheet (slide up from bottom, snap) ---- */
+.sheet-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.4);
+  z-index: 150;
+  animation: fadeIn 0.2s ease-out;
+}
+.sheet-panel {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: #171a21;
+  border-radius: 20px 20px 0 0;
+  border-top: 1px solid #2a2f3a;
+  box-shadow: 0 -4px 20px rgba(0,0,0,0.2);
+  z-index: 151;
+  animation: slideUpSheet 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+  max-height: 80vh;
+  overflow-y: auto;
+}
+.sheet-handle {
+  width: 36px;
+  height: 4px;
+  background: #2a2f3a;
+  border-radius: 2px;
+  margin: 8px auto;
+}
+
+/* ---- Animations ---- */
 @keyframes fadeIn {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -18,6 +59,10 @@ body {
 @keyframes slideUp {
   from { transform: translateY(40px); opacity: 0; }
   to   { transform: translateY(0);   opacity: 1; }
+}
+@keyframes slideUpSheet {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
 }
 @keyframes fadeInUp {
   from { opacity: 0; transform: translateY(12px); }
@@ -32,28 +77,23 @@ body {
   0%   { background-position: -200% 0; }
   100% { background-position: 200% 0; }
 }
-@keyframes slideInBottom {
-  from { transform: translateY(100%); }
-  to   { transform: translateY(0); }
-}
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
 
 .animate-fade-in { animation: fadeIn 0.2s ease-out; }
-.animate-slide-up { animation: slideUp 0.3s ease-out; }
+.animate-slide-up { animation: slideUp 0.3s cubic-bezier(0.32, 0.72, 0, 1); }
 .animate-fade-in-up { animation: fadeInUp 0.25s ease-out; }
-.animate-toast-in { animation: toastIn 0.35s ease-out; }
-.animate-slide-in-bottom { animation: slideInBottom 0.25s ease-out; }
+.animate-toast-in { animation: toastIn 0.35s cubic-bezier(0.32, 0.72, 0, 1); }
 
-/* 进度条流光 */
+/* Progress shimmer */
 .progress-shimmer {
   background: linear-gradient(90deg, #f0b429, #ffc94d, #f0b429);
   background-size: 200% 100%;
   animation: shimmer 1.5s linear infinite;
 }
 
-/* spinner */
+/* Spinner */
 .spinner {
   display: inline-block;
   width: 16px;
