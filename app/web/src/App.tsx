@@ -133,9 +133,9 @@ export default function App() {
   }
   const selectReceiver = () => {
     setRole('receiver')
-    // Android：跳转 Wi-Fi 设置
-    if (/Android/i.test(navigator.userAgent) && (window as any).__TAURI_INTERNALS__) {
-      window.location.href = 'intent://#Intent;action=android.settings.WIFI_SETTINGS;end'
+    // Android WebView 不支持 intent:// URL，提示手动打开 Wi-Fi 设置
+    if (/Android/i.test(navigator.userAgent)) {
+      showToast('请手动打开系统 Wi-Fi 设置，连接同一热点', 'warn')
     }
   }
 
