@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Button } from './components/ui/Button'
 import { Input } from './components/ui/Input'
 import { Toast, showToast } from './components/ui/Toast'
@@ -64,7 +64,7 @@ export default function App() {
   const [pin, setPinState] = useState('')
   const [pinInput, setPinInput] = useState('')
   const [pinError, setPinError] = useState('')
-  const [currentPin, setCurrentPin] = useState('')
+  const [displayPin, setDisplayPin] = useState('')
 
   // 信息
   const [info, setInfo] = useState<InfoResp | null>(null)
@@ -140,8 +140,8 @@ export default function App() {
   const selectServer = async () => {
     sessionStorage.removeItem('fs_pin')   // 清掉接收端的 PIN
     setFiles([]); setQueue([]); setPending(null); setProgress(0); setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
-    let pin = currentPin
-    if (!pin) { try { pin = await fetchPin(); setCurrentPin(pin) } catch {} }
+    let pin = displayPin
+    if (!pin) { try { pin = await fetchPin(); setDisplayPin(pin) } catch {} }
     sessionStorage.setItem('fs_pin', pin)
     setRole('server')
   }
@@ -311,8 +311,23 @@ export default function App() {
     } catch { showToast('确认失败', 'err') }
   }
 
+  // 连接状态
+  const [connected, setConnected] = useState(false)
+  useEffect(() => {
+    if (role === 'role') return
+    const check = async () => {
+      try {
+        const res = await fsFetch('/api/info')
+        setConnected(res.ok)
+      } catch { setConnected(false) }
+    }
+    check()
+    const timer = setInterval(check, 5000)
+    return () => clearInterval(timer)
+  }, [role])
+
   // ---- 渲染 ----
-  if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={currentPin} T={T} />
+  if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={displayPin} T={T} />
   if (role === 'receiver' && !sessionStorage.getItem('fs_pin')) return <PinOverlay pin={pinInput} setPin={setPinInput} error={pinError} onSubmit={submitPin} onBack={() => setRole('role')} T={T} />
 
   return (
@@ -323,7 +338,10 @@ export default function App() {
           <span className="text-2xl">📁</span>
           <div>
             <h1 className="text-lg font-semibold">{T.appName}</h1>
-            <p className="text-xs text-muted">{info ? `${info.hostname} · ${info.port}` : '...'}</p>
+            <div className="flex items-center gap-2">
+              <span className={`inline-block w-2 h-2 rounded-full ${connected ? 'bg-ok' : 'bg-err'}`} />
+              <p className="text-xs text-muted">{info ? `${info.hostname} · ${info.port}` : '...'}</p>
+            </div>
           </div>
         </div>
         <div className="flex gap-2">
@@ -351,7 +369,7 @@ export default function App() {
                 ))}
               </div>
             )}
-            <p className="text-xs text-muted mt-3">{role === 'server' ? T.pinLabelServer : T.pinLabelReceiver}：<strong className="text-accent">{currentPin}</strong></p>
+            <p className="text-xs text-muted mt-3">{role === 'server' ? T.pinLabelServer : T.pinLabelReceiver}：<strong className="text-accent">{displayPin}</strong></p>
             <div className="flex gap-2 mt-2">
               {role === 'server' && <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>}
               <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>
@@ -511,7 +529,7 @@ export default function App() {
             <div className="sheet-handle" />
             <div className="px-5 pb-6 pt-2">
               <h3 className="text-base font-semibold mb-2">{T.savePin}</h3>
-              <p className="text-xs text-muted mb-3">{T.currentPin}：{currentPin}</p>
+              <p className="text-xs text-muted mb-3">{T.currentPin}：{displayPin}</p>
               <Input type="password" inputMode="numeric" maxLength={6} placeholder={T.newPin} onKeyDown={e => { if (e.key === 'Enter') saveNewPin() }} />
               <div className="flex gap-2 mt-3">
                 <Button onClick={saveNewPin}>{T.save}</Button>
@@ -543,7 +561,7 @@ export default function App() {
     if (!/^\d{6}$/.test(pin)) { showToast(T.pinErr, 'err'); return }
     try {
       const data = await setPin(pin)
-      if (data.ok) { setCurrentPin(data.pin!); sessionStorage.setItem('fs_pin', data.pin!); showToast(`PIN 已修改为 ${data.pin}`, 'ok'); setPinEditor(false) }
+      if (data.ok) { setDisplayPin(data.pin!); sessionStorage.setItem('fs_pin', data.pin!); showToast(`PIN 已修改为 ${data.pin}`, 'ok'); setPinEditor(false) }
       else showToast(data.detail || T.confirmFail, 'err')
     } catch { showToast('网络错误', 'err') }
   }
