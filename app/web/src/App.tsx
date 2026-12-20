@@ -99,7 +99,7 @@ export default function App() {
 
   // ---- 启动 ----
   useEffect(() => {
-    fetchPin().then(p => { setCurrentPin(p); setPinState(p) }).catch(() => {})
+    fetchPin().then(p => { setDisplayPin(p); setPinState(p) }).catch(() => {})
   }, [])
 
   // ---- 轮询 ----
@@ -161,7 +161,7 @@ export default function App() {
     sessionStorage.setItem('fs_pin', pinInput)
     try {
       const res = await fsFetch('/api/files')
-      if (res.ok) { setCurrentPin(pinInput); setRole('receiver') }
+      if (res.ok) { setDisplayPin(pinInput); setRole('receiver') }
       else { setPinError('PIN 不正确') }
     } catch { setPinError('网络错误') }
   }
@@ -512,7 +512,7 @@ export default function App() {
             <div className="sheet-handle" />
             <div className="px-5 pb-6 pt-2">
               <h3 className="text-base font-semibold mb-3">{T.saveDir}</h3>
-              <Input placeholder={T.dirPlaceholder} defaultValue={info?.download_dir} onKeyDown={e => { if (e.key === 'Enter') saveDir() }} />
+              <Input placeholder={T.dirPlaceholder} defaultValue={info?.download_dir} onChange={e => setDirInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') saveDir() }} />
               <div className="flex gap-2 mt-3">
                 <Button onClick={saveDir}>{T.save}</Button>
                 <Button variant="ghost" onClick={() => setDirEditor(false)}>{T.cancel}</Button>
@@ -573,14 +573,14 @@ function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; o
     <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
       <div className="card p-8 w-96 max-w-[90vw] animate-slide-up">
         <h2 className="text-xl font-bold mb-2">📁 File Shell</h2>
-        <p className="text-sm text-muted mb-6">${T.selectRole}</p>
+        <p className="text-sm text-muted mb-6">{T.selectRole}</p>
         <div className="space-y-3">
           <button onClick={onServer} className="w-full bg-accent text-bg rounded-xl px-4 py-4 text-left hover:bg-accent-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
             <div className="flex items-center gap-3">
               <span className="text-2xl">🖥️</span>
               <div>
-                <p className="font-semibold">${T.server}</p>
-                <p className="text-xs opacity-80">${T.serverDesc}</p>
+                <p className="font-semibold">{T.server}</p>
+                <p className="text-xs opacity-80">{T.serverDesc}</p>
               </div>
             </div>
           </button>
@@ -588,13 +588,13 @@ function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; o
             <div className="flex items-center gap-3">
               <span className="text-2xl">📱</span>
               <div>
-                <p className="font-semibold">${T.receiver}</p>
-                <p className="text-xs text-muted">${T.receiverDesc}</p>
+                <p className="font-semibold">{T.receiver}</p>
+                <p className="text-xs text-muted">{T.receiverDesc}</p>
               </div>
             </div>
           </button>
         </div>
-        <p className="text-xs text-muted mt-4">${T.serverPin}：{pin || '—'}</p>
+        <p className="text-xs text-muted mt-4">{T.serverPin}：{pin || '—'}</p>
       </div>
     </div>
   )
@@ -607,8 +607,8 @@ function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
   return (
     <div className="fixed inset-0 bg-bg/90 flex items-center justify-center z-[100] animate-fade-in">
       <div className="card p-8 w-80 max-w-[90vw] animate-slide-up">
-        <h2 className="text-lg font-bold mb-2">🔒 ${T.enterPin}</h2>
-        <p className="text-xs text-muted mb-4">${T.pinHint}</p>
+        <h2 className="text-lg font-bold mb-2">🔒 {T.enterPin}</h2>
+        <p className="text-xs text-muted mb-4">{T.pinHint}</p>
         <Input type="password" inputMode="numeric" maxLength={6} placeholder="••••••" value={pin}
           onChange={e => setPin(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onSubmit() }} autoFocus />
         {error && <p className="text-xs text-err mt-2">{error}</p>}

@@ -1,6 +1,6 @@
 [package]
 name = "file-shell-app"
-version = "0.14.9"
+version = "0.15.0"
 edition = "2021"
 description = "File Shell Tauri 桌面壳（链 file-shell 库，单进程）"
 
