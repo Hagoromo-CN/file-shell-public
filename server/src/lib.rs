@@ -408,22 +408,6 @@ pub async fn run(port: u16) {
     print_banner(port);
     let app = build_router(port);
 
-    // 生成自签 TLS 证书（App 间 SSL 配对）
-    let (cert_der, key_der) = generate_self_signed();
-
-    // TLS 配置
-    let rustls_config = std::sync::Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![rustls::pki_types::CertificateDer::from(cert_der)],
-                rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(key_der)),
-            )
-            .expect("failed to build TLS config")
-    );
-
-    let tls_acceptor = tokio_rustls::TlsAcceptor::from(rustls_config);
-
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
@@ -432,44 +416,8 @@ pub async fn run(port: u16) {
             std::process::exit(1);
         }
     };
-    println!("服务监听(TLS)：{addr}");
+    println!("服务监听：{addr}");
 
-    let tls_listener = TlsListener {
-        acceptor: tls_acceptor,
-        listener,
-    };
-    axum::serve(tls_listener, app).await.ok();
-}
-
-/// TLS Listener：包装 TCP listener + TLS acceptor，实现 axum 的 Listener trait。
-struct TlsListener {
-    acceptor: tokio_rustls::TlsAcceptor,
-    listener: tokio::net::TcpListener,
-}
-
-impl axum::serve::Listener for TlsListener {
-    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
-    type Addr = std::net::SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        let (stream, addr) = self.listener.accept().await.expect("TCP accept failed");
-        // TLS 握手失败时重试（客户端可能不支持 TLS）
-        let tls = self.acceptor.accept(stream).await.expect("TLS handshake failed");
-        (tls, addr)
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        self.listener.local_addr()
-    }
-}
-
-/// 生成自签名证书（App 间配对用）。
-fn generate_self_signed() -> (Vec<u8>, Vec<u8>) {
-    use rcgen::{CertificateParams, KeyPair};
-
-    let mut params = CertificateParams::new(vec!["localhost".to_string()]).expect("cert params");
-    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-    let key_pair = KeyPair::generate().expect("key");
-    let cert = params.self_signed(&key_pair).expect("self-signed");
-    (cert.der().to_vec(), key_pair.serialize_der().to_vec())
+    // 纯 HTTP 服务（WebView2 用 HTTP，不支持自签 TLS）
+    axum::serve(listener, app).await.ok();
 }
