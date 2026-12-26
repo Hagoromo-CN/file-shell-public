@@ -114,7 +114,7 @@ pub fn print_banner(port: u16) {
     println!("  服务器 PIN : {pin}  ← 对端设备访问时需要");
     println!();
     if !ips.is_empty() {
-        println!("  在【另一台设备】的浏览器/App 里打开下面任一地址（HTTPS/TLS）：");
+        println!("  在【另一台设备】打开下面任一地址（HTTPS/TLS 加密）：");
         for (i, ip) in ips.iter().enumerate() {
             let mark = if i == 0 { " ← 优先试这个" } else { "" };
             println!("    {}. https://{}:{}{}", i + 1, ip, https_port, mark);
@@ -409,10 +409,9 @@ pub async fn run(port: u16) {
     print_banner(port);
     let app = build_router(port);
 
-    // 生成自签 TLS 证书（App 间 SSL 配对）
+    // 生成自签 TLS 证书（外部设备 HTTPS 连接用）
     let (cert_der, key_der) = generate_self_signed();
 
-    // TLS 配置
     let rustls_config = std::sync::Arc::new(
         rustls::ServerConfig::builder()
             .with_no_client_auth()
@@ -425,21 +424,50 @@ pub async fn run(port: u16) {
 
     let tls_acceptor = tokio_rustls::TlsAcceptor::from(rustls_config);
 
-    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = match tokio::net::TcpListener::bind(addr).await {
+    // HTTP 监听器（本地 WebView 用，http://127.0.0.1:port —— 回环无安全风险）
+    let http_addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let http_listener = match tokio::net::TcpListener::bind(http_addr).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("绑定 {addr} 失败：{e}");
+            eprintln!("绑定 HTTP {http_addr} 失败：{e}");
             std::process::exit(1);
         }
     };
-    println!("HTTPS 监听(TLS)：{addr}");
+    println!("HTTP 监听（本地）：{http_addr}");
 
-    let tls_listener = TlsListener {
-        acceptor: tls_acceptor,
-        listener,
+    // HTTPS 监听器（外部设备 TLS 连接，https://0.0.0.0:port+1）
+    let https_port = port.wrapping_add(1);
+    let https_addr = std::net::SocketAddr::from(([0, 0, 0, 0], https_port));
+    let https_listener = match tokio::net::TcpListener::bind(https_addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("绑定 HTTPS {https_addr} 失败：{e}");
+            std::process::exit(1);
+        }
     };
-    axum::serve(tls_listener, app).await.ok();
+    println!("HTTPS 监听(TLS)：{https_addr}");
+
+    // 同时跑两个服务
+    let http_app = app.clone();
+    let https_app = app.clone();
+    let tls_acceptor_clone = tls_acceptor.clone();
+
+    let mut http_task = tokio::spawn(async move {
+        axum::serve(http_listener, http_app).await.ok();
+    });
+
+    let mut https_task = tokio::spawn(async move {
+        let tls_listener = TlsListener {
+            acceptor: tls_acceptor_clone,
+            listener: https_listener,
+        };
+        axum::serve(tls_listener, https_app).await.ok();
+    });
+
+    tokio::select! {
+        _ = &mut http_task => {}
+        _ = &mut https_task => {}
+    }
 }
 
 /// TLS Listener：包装 TCP listener + TLS acceptor，实现 axum 的 Listener trait。
