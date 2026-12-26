@@ -422,8 +422,6 @@ pub async fn run(port: u16) {
             .expect("failed to build TLS config")
     );
 
-    let tls_acceptor = tokio_rustls::TlsAcceptor::from(rustls_config);
-
     // HTTP 监听器（本地 WebView 用，http://127.0.0.1:port —— 回环无安全风险）
     let http_addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let http_listener = match tokio::net::TcpListener::bind(http_addr).await {
@@ -439,34 +437,43 @@ pub async fn run(port: u16) {
     let https_port = port.wrapping_add(1);
     let https_addr = std::net::SocketAddr::from(([0, 0, 0, 0], https_port));
     let https_listener = match tokio::net::TcpListener::bind(https_addr).await {
-        Ok(l) => l,
+        Ok(l) => Some(l),
         Err(e) => {
-            eprintln!("绑定 HTTPS {https_addr} 失败：{e}");
-            std::process::exit(1);
+            eprintln!("绑定 HTTPS {https_addr} 失败（端口可能被占用）：{e}，仅 HTTP 模式");
+            None
         }
     };
-    println!("HTTPS 监听(TLS)：{https_addr}");
+    if https_listener.is_some() {
+        println!("HTTPS 监听(TLS)：{https_addr}");
+    }
 
-    // 同时跑两个服务
+    // 同时跑两个服务：HTTP（WebView）+ HTTPS（App 间 TLS，端口可用时）
     let http_app = app.clone();
     let https_app = app.clone();
-    let tls_acceptor_clone = tls_acceptor.clone();
+    let tls_acceptor = match &https_listener {
+        Some(_) => Some(tokio_rustls::TlsAcceptor::from(rustls_config)),
+        None => None,
+    };
 
     let mut http_task = tokio::spawn(async move {
         axum::serve(http_listener, http_app).await.ok();
     });
 
-    let mut https_task = tokio::spawn(async move {
-        let tls_listener = TlsListener {
-            acceptor: tls_acceptor_clone,
-            listener: https_listener,
-        };
-        axum::serve(tls_listener, https_app).await.ok();
-    });
+    let mut https_task = match (https_listener, tls_acceptor) {
+        (Some(listener), Some(acceptor)) => Some(tokio::spawn(async move {
+            let tls_listener = TlsListener {
+                acceptor: acceptor,
+                listener,
+            };
+            axum::serve(tls_listener, https_app).await.ok();
+        })),
+        _ => None,
+    };
 
-    tokio::select! {
-        _ = &mut http_task => {}
-        _ = &mut https_task => {}
+    // 阻塞直到 HTTP 任务结束（HTTPS 可选）
+    http_task.await.ok();
+    if let Some(task) = https_task {
+        task.await.ok();
     }
 }
 
