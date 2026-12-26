@@ -94,6 +94,9 @@ export default function App() {
   // PIN 编辑器
   const [pinEditor, setPinEditor] = useState(false)
 
+  // 网络环境
+  const [networkMode, setNetworkMode] = useState<'hotspot' | 'wifi'>('hotspot')
+
   // 自建 request_id（过滤自己的报备）
   const selfRequestIds = useRef<Set<string>>(new Set())
 
@@ -355,6 +358,24 @@ export default function App() {
         {info && (
           <section className="card p-4 animate-fade-in-up">
             <h2 className="text-sm font-semibold mb-2">{role === 'server' ? T.addressTitle : T.addrTitleReceiver}</h2>
+            {/* 网络环境选择 */}
+            <div className="flex gap-2 mb-3">
+              <button
+                onClick={() => setNetworkMode('hotspot')}
+                className={`flex-1 rounded-lg px-3 py-2 text-left transition-all ${networkMode === 'hotspot' ? 'bg-accent text-bg' : 'border border-line text-text hover:bg-card-2'}`}
+              >
+                <p className="text-sm font-semibold">📶 {T.networkHotspot}</p>
+                <p className="text-xs opacity-80">{T.networkHotspotDesc}</p>
+              </button>
+              <button
+                onClick={() => setNetworkMode('wifi')}
+                className={`flex-1 rounded-lg px-3 py-2 text-left transition-all ${networkMode === 'wifi' ? 'bg-accent text-bg' : 'border border-line text-text hover:bg-card-2'}`}
+              >
+                <p className="text-sm font-semibold">📡 {T.networkWifi}</p>
+                <p className="text-xs opacity-80">{T.networkWifiDesc}</p>
+              </button>
+            </div>
+            <p className="text-xs text-muted mb-3">{T.networkHelp}</p>
             <p className="text-xs text-muted mb-3">{role === 'server' ? T.addressHint : T.addrHintReceiver}</p>
             {info.urls.length === 0 ? (
               <p className="text-xs text-muted">{T.noAddress}</p>
