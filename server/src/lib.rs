@@ -105,6 +105,7 @@ pub fn pick_port(start: u16) -> Option<u16> {
 pub fn print_banner(port: u16) {
     let ips = netinfo::get_local_ips();
     let pin = load_or_create_pin();
+    let https_port = port.wrapping_add(1);
     println!("{}", "-".repeat(58));
     println!("  File Shell 已启动（Rust 后端）");
     println!("{}", "-".repeat(58));
@@ -113,17 +114,17 @@ pub fn print_banner(port: u16) {
     println!("  服务器 PIN : {pin}  ← 对端设备访问时需要");
     println!();
     if !ips.is_empty() {
-        println!("  在【另一台设备】的浏览器里打开下面任一地址：");
+        println!("  在【另一台设备】的浏览器/App 里打开下面任一地址（HTTPS/TLS）：");
         for (i, ip) in ips.iter().enumerate() {
             let mark = if i == 0 { " ← 优先试这个" } else { "" };
-            println!("    {}. http://{}:{}{}", i + 1, ip, port, mark);
+            println!("    {}. https://{}:{}{}", i + 1, ip, https_port, mark);
         }
     } else {
         println!("  ⚠ 没有检测到可用的局域网地址。");
         println!("    请确认热点已开启、且本机已连上该热点。");
     }
     println!();
-    println!("  本机自测： http://127.0.0.1:{}", port);
+    println!("  本机自测(HTTP)： http://127.0.0.1:{port}");
     println!("  按 Ctrl + C 停止服务");
     println!("{}", "-".repeat(58));
     println!();
@@ -408,6 +409,22 @@ pub async fn run(port: u16) {
     print_banner(port);
     let app = build_router(port);
 
+    // 生成自签 TLS 证书（App 间 SSL 配对）
+    let (cert_der, key_der) = generate_self_signed();
+
+    // TLS 配置
+    let rustls_config = std::sync::Arc::new(
+        rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![rustls::pki_types::CertificateDer::from(cert_der)],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(key_der)),
+            )
+            .expect("failed to build TLS config")
+    );
+
+    let tls_acceptor = tokio_rustls::TlsAcceptor::from(rustls_config);
+
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
@@ -416,8 +433,43 @@ pub async fn run(port: u16) {
             std::process::exit(1);
         }
     };
-    println!("服务监听：{addr}");
+    println!("HTTPS 监听(TLS)：{addr}");
 
-    // 纯 HTTP 服务（WebView2 用 HTTP，不支持自签 TLS）
-    axum::serve(listener, app).await.ok();
+    let tls_listener = TlsListener {
+        acceptor: tls_acceptor,
+        listener,
+    };
+    axum::serve(tls_listener, app).await.ok();
+}
+
+/// TLS Listener：包装 TCP listener + TLS acceptor，实现 axum 的 Listener trait。
+struct TlsListener {
+    acceptor: tokio_rustls::TlsAcceptor,
+    listener: tokio::net::TcpListener,
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (stream, addr) = self.listener.accept().await.expect("TCP accept failed");
+        let tls = self.acceptor.accept(stream).await.expect("TLS handshake failed");
+        (tls, addr)
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.listener.local_addr()
+    }
+}
+
+/// 生成自签名证书（App 间配对用）。
+fn generate_self_signed() -> (Vec<u8>, Vec<u8>) {
+    use rcgen::{CertificateParams, KeyPair};
+
+    let mut params = CertificateParams::new(vec!["localhost".to_string()]).expect("cert params");
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let key_pair = KeyPair::generate().expect("key");
+    let cert = params.self_signed(&key_pair).expect("self-signed");
+    (cert.der().to_vec(), key_pair.serialize_der().to_vec())
 }
