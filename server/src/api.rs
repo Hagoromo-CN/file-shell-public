@@ -86,7 +86,7 @@ pub struct InfoResp {
 /// Tell frontend: hostname, addresses, download dir.
 pub async fn info(State(state): State<AppState>) -> Json<InfoResp> {
     let ips = netinfo::get_local_ips();
-    let urls = ips.iter().map(|ip| format!("http://{ip}:{}", state.port)).collect();
+    let urls = ips.iter().map(|ip| format!("https://{ip}:{}", state.port)).collect();
     Json(InfoResp {
         hostname: netinfo::get_hostname(),
         port: state.port,
