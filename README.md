@@ -74,7 +74,7 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 | 机制 | 说明 |
 |---|---|
 | 🔐 PIN 门禁 | 除 `/api/info`、`/api/pin` 引导接口外，全部数据接口要求 `x-pin` 头；缺失或错误返回 403 |
-| 🔒 TLS/SSL 加密 | 自签证书（rcgen 生成），App 间通信全程 TLS 加密，防局域网嗅探 |
+| 🌐 HTTP 服务 | WebView2 用 HTTP 连接（自签 TLS 证书不被 WebView 支持）；App 间 TLS 配对规划中 |
 | ✅ 接收方确认 | 无报备的上传直接 400；commit 前校验确认状态，未确认返回 403 |
 | 🚫 路径穿越防护 | `safe_name()` 剥离目录段 / 过滤非法字符 / Windows 保留名 / NFC 归一化；`resolve_inside()` 第二层词法校验 |
 | 🔏 完整性校验 | SHA-256 发送方计算、服务端复验，损坏文件拒收丢弃 |
@@ -196,7 +196,7 @@ downloads/            接收文件目录（运行时可配置，默认项目内�
 
 ## ⚠️ 已知限制
 
-- 传输走 TLS/SSL 加密（自签证书）；PIN 门禁控制接入与操作
+- 传输走 HTTP（WebView2 兼容）；PIN 门禁控制接入与操作，TLS 加密规划中
 - 公共 Wi-Fi 的 AP 隔离会阻断互传，需使用自建热点
 - iOS Safari 大文件下载可靠性有限，建议 iOS 设备作为发送端
 - 本项目尚未进行真机跨设备实测（开发中）
@@ -269,7 +269,7 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
 | Mechanism | Details |
 |---|---|
 | 🔐 PIN gate | All data endpoints require `x-pin`; wrong or missing → 403. Only `/api/info` & `/api/pin` stay open for onboarding |
-| 🔒 TLS/SSL encryption | Self-signed cert (rcgen), all App-to-App communication over TLS — prevents LAN sniffing |
+| 🌐 HTTP service | WebView2 uses HTTP (self-signed TLS not supported by WebView); App-to-App TLS pairing planned |
 | ✅ Receiver confirmation | Unregistered uploads → 400; commit before confirmation → 403 |
 | 🚫 Path-traversal safe | `safe_name()` strips dirs / filters chars / Windows reserved names / NFC normalize; `resolve_inside()` second lexical check |
 | 🔏 Integrity | SHA-256 computed by sender, re-verified server-side; corrupted files rejected |
