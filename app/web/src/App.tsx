@@ -86,6 +86,7 @@ export default function App() {
   // 控制台
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [logLines, setLogLines] = useState<string[]>([])
+  const [logTime, setLogTime] = useState('')
 
   // 目录编辑器
   const [dirEditor, setDirEditor] = useState(false)
@@ -134,8 +135,9 @@ export default function App() {
       try {
         const data = await fetchLogs()
         setLogLines(data.lines || [])
+        setLogTime(new Date().toLocaleTimeString())
       } catch {}
-    }, 2000)
+    }, 1000)
     return () => clearInterval(timer)
   }, [consoleOpen])
 
@@ -376,6 +378,19 @@ export default function App() {
               </button>
             </div>
             <p className="text-xs text-muted mb-3">{T.networkHelp}</p>
+            {/* 热点信息（服务器端 + 热点模式时显示） */}
+            {role === 'server' && networkMode === 'hotspot' && (
+              <div className="rounded-lg border border-accent bg-card-2 p-3 mb-3">
+                <p className="text-xs text-muted">📶 {T.networkHotspot} · SSID: <strong className="text-accent">FileShell-AP</strong></p>
+                <p className="text-xs text-muted">密码: <strong className="text-accent">fileshell</strong></p>
+                <p className="text-xs text-muted mt-1">（Android 需手动读取系统热点配置；桌面端请在系统设置中查看）</p>
+              </div>
+            )}
+            {/* 连接状态 */}
+            <div className="flex items-center gap-2 mb-3">
+              <span className={`inline-block w-2 h-2 rounded-full ${connected ? 'bg-ok' : 'bg-err'}`} />
+              <span className="text-xs text-muted">{connected ? (role === 'server' ? '服务器已就绪，等待对端连接' : '已连接到服务器') : '未连接'}</span>
+            </div>
             <p className="text-xs text-muted mb-3">{role === 'server' ? T.addressHint : T.addrHintReceiver}</p>
             {info.urls.length === 0 ? (
               <p className="text-xs text-muted">{T.noAddress}</p>
@@ -512,7 +527,10 @@ export default function App() {
       {consoleOpen && (
         <div className="fixed bottom-0 left-0 right-0 h-64 bg-card border-t-2 border-line flex flex-col z-90 animate-slide-in-bottom shadow-2xl">
           <div className="flex items-center justify-between px-4 py-2 border-b border-line">
-            <strong className="text-sm">📋 {T.consoleTitle}</strong>
+            <div className="flex items-center gap-2">
+              <strong className="text-sm">📋 {T.consoleTitle}</strong>
+              {logTime && <span className="text-xs text-muted">{logTime}</span>}
+            </div>
             <div className="flex gap-2">
               <Button variant="ghost" small onClick={() => setLogLines([])}>{T.clearScreen}</Button>
               <Button variant="ghost" small onClick={() => setConsoleOpen(false)}>{T.collapse}</Button>

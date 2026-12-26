@@ -78,15 +78,26 @@ export async function confirmRequest(requestId: string, accept: boolean): Promis
   return res.json()
 }
 
-export async function requestUpload(files: { name: string; size: number; sha256: string; path?: string }[]): Promise<string> {
+export async function requestUpload(files: { name: string; size: number; sha256?: string; path?: string }[]): Promise<string> {
   const res = await fsFetch('/api/upload/request', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ files }),
   })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  if (!res.ok) {
+    const detail = await extractDetail(res)
+    throw new Error(detail || `HTTP ${res.status}`)
+  }
   const data = await res.json()
   return data.request_id
+}
+
+/** 从错误响应提取 detail 字段 */
+async function extractDetail(res: Response): Promise<string> {
+  try {
+    const data = await res.json()
+    return data.detail || ''
+  } catch { return '' }
 }
 
 export async function setPin(pin: string): Promise<{ ok: boolean; pin?: string; detail?: string }> {
