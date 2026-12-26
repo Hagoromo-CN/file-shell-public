@@ -141,8 +141,8 @@ cd app/src-tauri && cargo run
 # 打包安装器（首次要 release 编译，约 10 分钟）
 cd app/src-tauri && npx tauri build
 
-python tools/selftest.py          # 对运行中的服务跑十二项自测
-python tools/selftest.py 49045     # 指定端口
+cargo test              # 单元测试（文件名安全等）
+
 ```
 
 ## 📁 项目结构
@@ -159,7 +159,7 @@ server/                Rust 后端（库 + CLI 双目标）
     clipboard.rs      剪贴板文本互传
     netinfo.rs        本机可访问 IP 探测（UDP 探针 + 主机名反查）
     filenames.rs      文件名安全清理 + 结构化落地（land_path，含单元测试）
-  static/              前端：index.html / app.css / app.js / qrcode.js / sha256.js
+  static/              前端构建产物（Vite 输出，Rust include_dir! 内嵌）
 
 app/                   Tauri 桌面壳
   src-tauri/
@@ -167,10 +167,14 @@ app/                   Tauri 桌面壳
     tauri.conf.json    打包配置（NSIS + WebView2 引导）
     src/main.rs       单进程：后端 tokio 任务 + WebView 窗口
 
-desktop/               Electron 桌面壳（备用；本机渲染层受限，日常用 Tauri 壳）
-tools/
-  selftest.py         十二项自测
-  qr_verify.py        二维码四层交叉验证
+app/web/               React 前端（Vite + TypeScript + Tailwind CSS）
+  src/
+    App.tsx           主组件
+    lib/api.ts        API 封装（类型安全）
+    lib/i18n.ts       中英文翻译
+    components/       Button / Input / Toast / SpeedGauge
+  vite.config.ts      构建输出到 server/static
+
 downloads/            接收文件目录（运行时可配置，默认项目内）
 ```
 
@@ -327,9 +331,6 @@ cargo build --release  # release build
 cd app/src-tauri
 cargo run              # Tauri shell (single process: backend + window)
 npx tauri build        # build installer
-
-python tools/selftest.py          # 12-check self-test (any backend)
-python tools/selftest.py 49045    # custom port
 ```
 
 ## 📁 Project Structure
@@ -345,16 +346,19 @@ server/                Rust backend (lib + CLI dual targets)
     clipboard.rs      Clipboard text transfer
     netinfo.rs        Local IP detection (UDP probe + hostname lookup)
     filenames.rs      Filename safety + structured landing (land_path)
-  static/             Frontend: index.html / app.css / app.js / qrcode.js / sha256.js
+  static/             Frontend build output (Vite, embedded via Rust include_dir!)
 
 app/                  Tauri desktop shell
   src-tauri/
     tauri.conf.json   Bundle config (NSIS + WebView2 bootstrapper)
 
-desktop/              Electron shell (backup; Tauri is primary)
-tools/
-  selftest.py        12-check self-test
-  qr_verify.py       QR four-layer cross-validation
+app/web/              React frontend (Vite + TypeScript + Tailwind CSS)
+  src/
+    App.tsx           Main component
+    lib/api.ts        API layer (type-safe)
+    lib/i18n.ts       Chinese/English translations
+    components/       Button / Input / Toast / SpeedGauge
+  vite.config.ts      Build output to server/static
 ```
 
 ## 🗺️ Roadmap
