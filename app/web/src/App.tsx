@@ -426,13 +426,17 @@ export default function App() {
               <div className="h-2 bg-card-2 rounded-full overflow-hidden">
                 <div className={`h-full rounded-full transition-all duration-300 ${progress > 0 && progress < 100 ? 'progress-shimmer' : 'bg-accent'}`} style={{ width: `${progress}%` }} />
               </div>
+              <p className="text-xs text-muted mt-1">{progress.toFixed(0)}%</p>
+            </div>
+          )}
+          {speedStats.totalBytes > 0 && (
+            <div className="mt-3">
               <SpeedGauge
                 current={speedStats.current}
                 average={speedStats.average}
                 totalBytes={speedStats.totalBytes}
                 active={sending}
               />
-              <p className="text-xs text-muted mt-1">{progress.toFixed(0)}%</p>
             </div>
           )}
           {statusText && <p className="text-sm mt-2">{statusText}</p>}
