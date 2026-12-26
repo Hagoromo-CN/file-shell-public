@@ -86,7 +86,9 @@ pub struct InfoResp {
 /// Tell frontend: hostname, addresses, download dir.
 pub async fn info(State(state): State<AppState>) -> Json<InfoResp> {
     let ips = netinfo::get_local_ips();
-    let urls = ips.iter().map(|ip| format!("https://{ip}:{}", state.port)).collect();
+    // 外部设备用 HTTPS（端口+1），本地 WebView 用 HTTP（同端口）
+    let https_port = state.port.wrapping_add(1);
+    let urls = ips.iter().map(|ip| format!("https://{ip}:{https_port}")).collect();
     Json(InfoResp {
         hostname: netinfo::get_hostname(),
         port: state.port,

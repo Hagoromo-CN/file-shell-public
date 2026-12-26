@@ -103,9 +103,8 @@ fn run_desktop() {
     });
     wait_for_port(port);
 
-    // WebView2 忽略自签证书错误（纯 HTTPS 模式）
-    std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--ignore-certificate-errors");
-    let url = format!("https://127.0.0.1:{port}");
+    // WebView 用 HTTP（127.0.0.1 回环，无安全风险；外部设备用 HTTPS/TLS）
+    let url = format!("http://127.0.0.1:{port}");
     println!("桌面壳加载页面：{url}");
 
     tauri::Builder::default()
@@ -143,7 +142,7 @@ fn run_android() {
             });
             wait_for_port(port);
 
-            let url = format!("https://127.0.0.1:{port}");
+            let url = format!("http://127.0.0.1:{port}");
             tauri::WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
                 .title("File Shell")
                 .inner_size(900.0, 860.0)
