@@ -1,0 +1,12 @@
+chore: 清理残留 Python 代码 + 更新 README
+
+- 删除 tools/selftest.py（十二项自测）
+- 删除 tools/qr_verify.py（二维码验证）
+- 删除 tools/diag-electron.js（Electron 诊断）
+- 删除 tools/qr-gen-node.js（二维码生成）
+- 删除 tools/__pycache__/ 缓存
+- README 移除 Python 脚本引用
+- README 项目结构更新为 React + Rust 架构
+- README 英文版同步更新
+
+GitHub 语言统计将自动移除 Python。
