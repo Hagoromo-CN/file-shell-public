@@ -18,21 +18,19 @@ use crate::filenames::{resolve_inside, safe_name};
 use crate::netinfo;
 use crate::{api_error, headers, AppState};
 
-// Static files: explicitly include_bytes! each file.
-// File names change with each Vite build (hashes), so update these after `npm run build`.
-// build.rs approach didn't work due to include! path issues on Windows.
-const INDEX_HTML: &[u8] = include_bytes!("../static/index.html");
-const APP_JS: &[u8] = include_bytes!("../static/app-Cs70Wthw.js");
-const APP_CSS: &[u8] = include_bytes!("../static/app-DYsFoAee.css");
+// Static files: embedded at compile time via include_dir!.
+// Auto-discovers all files in static/ -- no manual filename updates needed.
+use include_dir::include_dir;
+static STATIC_DIR: include_dir::Dir = include_dir!("static");
 
 static FILE_MAP: OnceLock<HashMap<String, &'static [u8]>> = OnceLock::new();
 
 fn file_map() -> &'static HashMap<String, &'static [u8]> {
     FILE_MAP.get_or_init(|| {
         let mut m = HashMap::new();
-        m.insert("index.html".to_string(), INDEX_HTML);
-        m.insert("app-Cs70Wthw.js".to_string(), APP_JS);
-        m.insert("app-BB4y4kLo.css".to_string(), APP_CSS);
+        for f in STATIC_DIR.files() {
+            m.insert(f.path().to_string_lossy().into_owned(), f.contents());
+        }
         m
     })
 }

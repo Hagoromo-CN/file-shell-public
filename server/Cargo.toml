@@ -1,6 +1,6 @@
 [package]
 name = "file-shell"
-version = "0.15.0"
+version = "0.15.1"
 edition = "2021"
 description = "File Shell 传输引擎（Rust 重写版，替代原 Python/FastAPI 后端）"
 
@@ -31,6 +31,9 @@ futures-util = "0.3"
 tokio-stream = "0.1"
 # SHA-256 传输完整性校验（RustCrypto 审计实现）
 sha2 = "0.10"
+# 编译期内嵌 static/ 目录（include_dir!）：自动发现所有文件，
+# 不再需要每次 Vite 构建后手动更新 include_bytes! 文件名
+include_dir = "0.7"
 
 [profile.release]
 # 保留调试符号，出问题时 cargo run --release 也能打栈
