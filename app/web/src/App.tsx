@@ -6,7 +6,7 @@ import { SpeedGauge } from './components/SpeedGauge'
 import {
   fetchInfo, fetchPin, fetchFiles, fetchPending, confirmRequest,
   requestUpload, setPin, setDir, fetchLogs, sendClipboard, fetchClipboard,
-  currentPin, fsFetch,
+  currentPin, fsFetch, setBaseUrl,
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
@@ -141,6 +141,11 @@ export default function App() {
   // 网络环境
   const [networkMode, setNetworkMode] = useState<'hotspot' | 'wifi'>('hotspot')
 
+  // 接收端：服务器地址
+  const [serverUrl, setServerUrl] = useState('')
+  const [serverUrlInput, setServerUrlInput] = useState('')
+  const [serverConnected, setServerConnected] = useState(false)
+
   // 自建 request_id（过滤自己的报备）
   const selfRequestIds = useRef<Set<string>>(new Set())
 
@@ -198,10 +203,26 @@ export default function App() {
   const selectReceiver = () => {
     sessionStorage.removeItem('fs_pin')   // 清掉服务器端的 PIN，强制重新输入远程服务器的 PIN
     setFiles([]); setQueue([]); setPending(null); setProgress(0); setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
+    setServerUrl('')   // 重置服务器地址
     setRole('receiver')
     // Android WebView 不支持 intent:// URL，提示手动打开 Wi-Fi 设置
     if (/Android/i.test(navigator.userAgent)) {
       showToast('请手动打开系统 Wi-Fi 设置，连接同一热点', 'warn')
+    }
+  }
+
+  // 接收端连接服务器
+  const connectServer = async (url: string) => {
+    setServerUrl(url)
+    setBaseUrl(url)
+    try {
+      const info = await fetchInfo()
+      setInfo(info)
+      setServerConnected(true)
+      showToast('已连接到服务器', 'ok')
+    } catch {
+      setServerConnected(false)
+      showToast('无法连接服务器，请检查地址', 'err')
     }
   }
 
@@ -390,16 +411,23 @@ export default function App() {
   // ---- 渲染 ----
   if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={displayPin} T={T} />
   if (role === 'receiver' && !sessionStorage.getItem('fs_pin')) return <PinOverlay pin={pinInput} setPin={setPinInput} error={pinError} onSubmit={submitPin} onBack={() => setRole('role')} T={T} />
+  // 接收端：还没连上服务器 → 显示连接界面
+  if (role === 'receiver' && !serverUrl) return <ConnectServer onConnect={connectServer} T={T} />
 
   return (
     <div className="min-h-screen bg-bg text-text">
       {/* 顶栏 */}
-      <header className="border-b border-line bg-card px-5 py-4 flex items-center justify-between">
+      <header className={`border-b px-5 py-4 flex items-center justify-between ${role === 'server' ? 'border-ok/30 bg-ok/5' : 'border-warn/30 bg-warn/5'}`}>
         <div className="flex items-center gap-3">
-          <span className="text-2xl">📁</span>
+          <span className="text-2xl">{role === 'server' ? '🖥️' : '📱'}</span>
           <div>
-            <h1 className="text-lg font-semibold">{T.appName}</h1>
             <div className="flex items-center gap-2">
+              <h1 className="text-lg font-semibold">{T.appName}</h1>
+              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${role === 'server' ? 'bg-ok/20 text-ok' : 'bg-warn/20 text-warn'}`}>
+                {role === 'server' ? T.modeServer : T.modeReceiver}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
               <span className={`inline-block w-2 h-2 rounded-full ${connected ? 'bg-ok' : 'bg-err'}`} />
               <p className="text-xs text-muted">{info ? `${info.hostname} · ${info.port}` : '...'}</p>
             </div>
@@ -416,28 +444,38 @@ export default function App() {
         {info && (
           <section className="card p-4 animate-fade-in-up">
             <h2 className="text-sm font-semibold mb-2">{role === 'server' ? T.addressTitle : T.addrTitleReceiver}</h2>
-            {/* 网络环境选择 */}
-            <div className="flex gap-2 mb-3">
-              <button
-                onClick={() => setNetworkMode('hotspot')}
-                className={`flex-1 rounded-lg px-3 py-2 text-left transition-all ${networkMode === 'hotspot' ? 'bg-accent text-bg' : 'border border-line text-text hover:bg-card-2'}`}
-              >
-                <p className="text-sm font-semibold">📶 {T.networkHotspot}</p>
-                <p className="text-xs opacity-80">{T.networkHotspotDesc}</p>
-              </button>
-              <button
-                onClick={() => setNetworkMode('wifi')}
-                className={`flex-1 rounded-lg px-3 py-2 text-left transition-all ${networkMode === 'wifi' ? 'bg-accent text-bg' : 'border border-line text-text hover:bg-card-2'}`}
-              >
-                <p className="text-sm font-semibold">📡 {T.networkWifi}</p>
-                <p className="text-xs opacity-80">{T.networkWifiDesc}</p>
-              </button>
-            </div>
-            <p className="text-xs text-muted mb-3">{T.networkHelp}</p>
-            {/* 热点信息（服务器端 + 热点模式时显示，从 API 读取） */}
-            {role === 'server' && networkMode === 'hotspot' && (
-              <div className="rounded-lg border border-accent bg-card-2 p-3 mb-3">
-                <HotspotInfo />
+            {/* 网络环境选择（仅服务器端） */}
+            {role === 'server' && (
+              <>
+                <div className="flex gap-2 mb-3">
+                  <button
+                    onClick={() => setNetworkMode('hotspot')}
+                    className={`flex-1 rounded-lg px-3 py-2 text-left transition-all ${networkMode === 'hotspot' ? 'bg-accent text-bg' : 'border border-line text-text hover:bg-card-2'}`}
+                  >
+                    <p className="text-sm font-semibold">📶 {T.networkHotspot}</p>
+                    <p className="text-xs opacity-80">{T.networkHotspotDesc}</p>
+                  </button>
+                  <button
+                    onClick={() => setNetworkMode('wifi')}
+                    className={`flex-1 rounded-lg px-3 py-2 text-left transition-all ${networkMode === 'wifi' ? 'bg-accent text-bg' : 'border border-line text-text hover:bg-card-2'}`}
+                  >
+                    <p className="text-sm font-semibold">📡 {T.networkWifi}</p>
+                    <p className="text-xs opacity-80">{T.networkWifiDesc}</p>
+                  </button>
+                </div>
+                <p className="text-xs text-muted mb-3">{T.networkHelp}</p>
+                {/* 热点信息（服务器端 + 热点模式时显示） */}
+                {networkMode === 'hotspot' && (
+                  <div className="rounded-lg border border-accent bg-card-2 p-3 mb-3">
+                    <HotspotInfo />
+                  </div>
+                )}
+              </>
+            )}
+            {/* 接收端：显示连接的服务器地址 */}
+            {role === 'receiver' && (
+              <div className="rounded-lg border border-warn/30 bg-warn/5 p-3 mb-3">
+                <p className="text-xs text-muted">已连接服务器：{serverUrl}</p>
               </div>
             )}
             {/* 连接状态 */}
@@ -460,11 +498,15 @@ export default function App() {
               </div>
             )}
             <p className="text-xs text-muted mt-3">{role === 'server' ? T.pinLabelServer : T.pinLabelReceiver}：<strong className="text-accent">{displayPin}</strong></p>
-            <div className="flex gap-2 mt-2">
-              {role === 'server' && <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>}
-              {role === 'server' && <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>}
-            </div>
-            {role === 'server' && <p className="text-xs text-muted mt-2">{T.dirLabel}{info.download_dir}</p>}
+            {role === 'server' && (
+              <>
+                <div className="flex gap-2 mt-2">
+                  <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>
+                  <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>
+                </div>
+                <p className="text-xs text-muted mt-2">{T.dirLabel}{info.download_dir}</p>
+              </>
+            )}
           </section>
         )}
 
@@ -724,6 +766,33 @@ function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
         <div className="flex gap-2 mt-4">
           <Button variant="ghost" onClick={onBack}>{T.back}</Button>
           <Button onClick={onSubmit}>{T.enter}</Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---- Connect Server (receiver connects to server) ----
+function ConnectServer({ onConnect, T }: { onConnect: (url: string) => void; T: typeof t.zh }) {
+  const [url, setUrl] = useState('')
+  return (
+    <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
+      <div className="card p-8 w-96 max-w-[90vw] animate-slide-up" style={{ borderColor: '#f0a829' }}>
+        <h2 className="text-lg font-bold mb-2">📱 {T.receiver}</h2>
+        <p className="text-sm text-muted mb-4">{T.connectServerHint}</p>
+        <Input
+          placeholder={T.serverUrlPlaceholder}
+          value={url}
+          onChange={e => setUrl(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && url) onConnect(url) }}
+          autoFocus
+        />
+        {url && (
+          <p className="text-xs text-muted mt-2">{T.serverUrlHint}</p>
+        )}
+        <div className="flex gap-2 mt-4">
+          <Button variant="ghost" onClick={() => {}}>{T.back}</Button>
+          <Button onClick={() => url && onConnect(url)} disabled={!url}>{T.connect}</Button>
         </div>
       </div>
     </div>
