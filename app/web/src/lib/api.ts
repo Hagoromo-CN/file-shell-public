@@ -1,19 +1,28 @@
-// api.ts — 后端 API 封装（带 PIN 门禁）
+// api.ts -- backend API wrapper (with PIN gate + configurable base URL)
 
-/** 从 sessionStorage 读 PIN */
+let _baseUrl = ''  // empty = use current origin (server mode)
+
+/** Set base URL (receiver mode: server's address) */
+export function setBaseUrl(url: string) { _baseUrl = url }
+export function getBaseUrl(): string { return _baseUrl }
+
+/** Get effective base URL */
+function base(): string { return _baseUrl || '' }
+
+/** Read PIN from sessionStorage */
 export function currentPin(): string {
   try { return sessionStorage.getItem('fs_pin') || '' } catch { return '' }
 }
 
-/** 带 PIN 的 fetch 封装 */
+/** fetch with PIN header */
 export async function fsFetch(url: string, options?: RequestInit): Promise<Response> {
   const pin = currentPin()
   const headers = new Headers(options?.headers)
   if (pin) headers.set('x-pin', pin)
-  return fetch(url, { ...options, headers })
+  return fetch(`${base()}${url}`, { ...options, headers })
 }
 
-// ---- 类型 ----
+// ---- Types ----
 
 export interface InfoResp {
   hostname: string
@@ -42,7 +51,7 @@ export interface LogData {
   total: number
 }
 
-// ---- API 调用 ----
+// ---- API calls ----
 
 export async function fetchInfo(): Promise<InfoResp> {
   const res = await fsFetch('/api/info')
@@ -51,7 +60,7 @@ export async function fetchInfo(): Promise<InfoResp> {
 }
 
 export async function fetchPin(): Promise<string> {
-  const res = await fetch('/api/pin')
+  const res = await fetch(`${base()}/api/pin`)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const data = await res.json()
   return data.pin || ''
@@ -92,12 +101,8 @@ export async function requestUpload(files: { name: string; size: number; sha256?
   return data.request_id
 }
 
-/** 从错误响应提取 detail 字段 */
 async function extractDetail(res: Response): Promise<string> {
-  try {
-    const data = await res.json()
-    return data.detail || ''
-  } catch { return '' }
+  try { const data = await res.json(); return data.detail || '' } catch { return '' }
 }
 
 export async function setPin(pin: string): Promise<{ ok: boolean; pin?: string; detail?: string }> {
@@ -119,14 +124,8 @@ export async function setDir(dir: string): Promise<{ ok: boolean; dir?: string; 
 }
 
 export async function fetchLogs(): Promise<LogData> {
-  const res = await fetch('/api/logs')
+  const res = await fetch(`${base()}/api/logs`)
   if (!res.ok) return { lines: [], total: 0 }
-  return res.json()
-}
-
-export async function fetchHotspot(): Promise<{ ssid: string; password: string; configured: boolean }> {
-  const res = await fetch('/api/hotspot')
-  if (!res.ok) return { ssid: '', password: '', configured: false }
   return res.json()
 }
 
