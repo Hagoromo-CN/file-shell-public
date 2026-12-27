@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "file-shell"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "axum",
  "chrono",
@@ -937,9 +937,10 @@ dependencies = [
 
 [[package]]
 name = "file-shell-app"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "file-shell",
+ "jni",
  "serde_json",
  "tauri",
  "tauri-build",
