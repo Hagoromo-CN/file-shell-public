@@ -124,6 +124,12 @@ export async function fetchLogs(): Promise<LogData> {
   return res.json()
 }
 
+export async function fetchHotspot(): Promise<{ ssid: string; password: string; configured: boolean }> {
+  const res = await fetch('/api/hotspot')
+  if (!res.ok) return { ssid: '', password: '', configured: false }
+  return res.json()
+}
+
 export async function sendClipboard(text: string): Promise<{ ok: boolean }> {
   const res = await fsFetch('/api/clipboard/send', {
     method: 'POST',

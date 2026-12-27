@@ -199,14 +199,12 @@ fn rotate(path: &PathBuf) {
     }
 }
 
-/// Unix 时间戳 → 可读时间
+/// Unix 时间戳 → 可读时间（本地时区，chrono Local）
 fn format_unix_ts(secs: u64) -> String {
-    let (y, m, d) = days_to_date(secs / 86400);
-    let day_secs = secs % 86400;
-    let hh = day_secs / 3600;
-    let mm = (day_secs % 3600) / 60;
-    let ss = day_secs % 60;
-    format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02}")
+    use chrono::{TimeZone, Utc};
+    let dt = Utc.timestamp_opt(secs as i64, 0).single().unwrap_or_else(|| Utc.with_ymd_and_hms(1970, 1, 1, 0, 0, 0).unwrap());
+    let local = dt.with_timezone(&chrono::Local);
+    local.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 /// 发一条日志（非阻塞：往 channel 塞消息，塞不进就丢弃）

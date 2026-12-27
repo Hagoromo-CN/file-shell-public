@@ -10,6 +10,32 @@ import {
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
+import { fetchHotspot } from './lib/api'
+
+// ---- Hotspot Info ----
+function HotspotInfo() {
+  const [info, setInfo] = useState<{ ssid: string; password: string; configured: boolean }>({ ssid: '', password: '', configured: false })
+  useEffect(() => {
+    fetchHotspot().then(setInfo).catch(() => {})
+    const timer = setInterval(() => { fetchHotspot().then(setInfo).catch(() => {}) }, 10000)
+    return () => clearInterval(timer)
+  }, [])
+  if (!info.configured || !info.ssid) {
+    return (
+      <div>
+        <p className="text-xs text-muted">📶 热点模式 · 请在系统设置中查看本机热点 SSID 与密码</p>
+        <p className="text-xs text-muted mt-1">（Android 需手动读取系统热点配置；桌面端请在系统设置中查看）</p>
+      </div>
+    )
+  }
+  return (
+    <div>
+      <p className="text-xs text-muted">📶 热点模式 · SSID: <strong className="text-accent">{info.ssid}</strong></p>
+      <p className="text-xs text-muted">密码: <strong className="text-accent">{info.password}</strong></p>
+      <p className="text-xs text-muted mt-1">（从 .server-state/hotspot.json 读取，可手动编辑）</p>
+    </div>
+  )
+}
 
 // ---- 常量 ----
 const CHUNK_SIZE = 2 * 1024 * 1024
@@ -378,12 +404,10 @@ export default function App() {
               </button>
             </div>
             <p className="text-xs text-muted mb-3">{T.networkHelp}</p>
-            {/* 热点信息（服务器端 + 热点模式时显示） */}
+            {/* 热点信息（服务器端 + 热点模式时显示，从 API 读取） */}
             {role === 'server' && networkMode === 'hotspot' && (
               <div className="rounded-lg border border-accent bg-card-2 p-3 mb-3">
-                <p className="text-xs text-muted">📶 {T.networkHotspot} · SSID: <strong className="text-accent">FileShell-AP</strong></p>
-                <p className="text-xs text-muted">密码: <strong className="text-accent">fileshell</strong></p>
-                <p className="text-xs text-muted mt-1">（Android 需手动读取系统热点配置；桌面端请在系统设置中查看）</p>
+                <HotspotInfo />
               </div>
             )}
             {/* 连接状态 */}
