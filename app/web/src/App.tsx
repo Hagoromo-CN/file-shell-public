@@ -588,15 +588,15 @@ export default function App() {
         </div>
       )}
 
-      {/* 目录编辑器 */}
-      {/* 目录编辑器 - 底部 sheet */}
+      {/* 目录编辑器 - 底部 sheet（用 showDirectoryPicker 原生菜单） */}
       {dirEditor && (
         <div className="sheet-overlay" onClick={() => setDirEditor(false)}>
           <div className="sheet-panel" onClick={e => e.stopPropagation()}>
             <div className="sheet-handle" />
             <div className="px-5 pb-6 pt-2">
               <h3 className="text-base font-semibold mb-3">{T.saveDir}</h3>
-              <Input placeholder={T.dirPlaceholder} defaultValue={info?.download_dir} onChange={e => setDirInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') saveDir() }} />
+              <p className="text-xs text-muted mb-3">{info?.download_dir || ''}</p>
+              <Button onClick={pickDir}>{T.changeDir}</Button>
               <div className="flex gap-2 mt-3">
                 <Button onClick={saveDir}>{T.save}</Button>
                 <Button variant="ghost" onClick={() => setDirEditor(false)}>{T.cancel}</Button>
@@ -627,6 +627,18 @@ export default function App() {
       <Toast />
     </div>
   )
+
+  // showDirectoryPicker 原生菜单选择目录
+  async function pickDir() {
+    try {
+      const handle = await (window as any).showDirectoryPicker()
+      setDirInput(handle.name)
+      showToast(`已选择：${handle.name}`, 'ok')
+    } catch {
+      // 用户取消或 API 不可用
+      showToast('无法打开目录选择器，请手动输入路径', 'warn')
+    }
+  }
 
   async function saveDir() {
     if (!dirInput && !info) return
