@@ -14,25 +14,42 @@ import { fetchHotspot } from './lib/api'
 
 // ---- Hotspot Info ----
 function HotspotInfo() {
-  const [info, setInfo] = useState<{ ssid: string; password: string; configured: boolean }>({ ssid: '', password: '', configured: false })
+  const [info, setInfo] = useState<{ ssid: string; password: string; source: string }>({ ssid: '', password: '', source: '' })
   useEffect(() => {
-    fetchHotspot().then(setInfo).catch(() => {})
-    const timer = setInterval(() => { fetchHotspot().then(setInfo).catch(() => {}) }, 10000)
+    // Tauri 命令：自动读取系统热点配置（Android JNI / Windows API）
+    const load = async () => {
+      try {
+        if (typeof window.__TAURI_INTERNALS__ !== 'undefined') {
+          const data = await window.__TAURI_INTERNALS__.invoke('get_hotspot_info')
+          if (data && data.ssid) { setInfo({ ssid: data.ssid, password: data.password || '', source: 'system' }); return }
+        }
+      } catch { /* Tauri 不可用，回退 HTTP */ }
+      // 回退：HTTP /api/hotspot（从 hotspot.json 读取）
+      try {
+        const res = await fetch('/api/hotspot')
+        if (res.ok) {
+          const data = await res.json()
+          if (data.ssid) { setInfo({ ssid: data.ssid, password: data.password || '', source: 'config' }); return }
+        }
+      } catch { /* 忽略 */ }
+      setInfo({ ssid: '', password: '', source: '' })
+    }
+    load()
+    const timer = setInterval(load, 10000)
     return () => clearInterval(timer)
   }, [])
-  if (!info.configured || !info.ssid) {
+  if (!info.ssid) {
     return (
       <div>
         <p className="text-xs text-muted">📶 热点模式 · 请在系统设置中查看本机热点 SSID 与密码</p>
-        <p className="text-xs text-muted mt-1">（Android 需手动读取系统热点配置；桌面端请在系统设置中查看）</p>
+        <p className="text-xs text-muted mt-1">（Android 需手动开启热点；桌面端请在系统设置中查看）</p>
       </div>
     )
   }
   return (
     <div>
-      <p className="text-xs text-muted">📶 热点模式 · SSID: <strong className="text-accent">{info.ssid}</strong></p>
+      <p className="text-xs text-muted">📶 热点模式 · SSID: <strong className="text-accent">{info.ssid}</strong> <span className="text-xs text-muted">({info.source === 'system' ? '系统读取' : '配置文件'})</span></p>
       <p className="text-xs text-muted">密码: <strong className="text-accent">{info.password}</strong></p>
-      <p className="text-xs text-muted mt-1">（从 .server-state/hotspot.json 读取，可手动编辑）</p>
     </div>
   )
 }

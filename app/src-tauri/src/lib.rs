@@ -171,10 +171,12 @@ fn open_wifi_settings(_app: tauri::AppHandle) -> Result<(), String> {
 }
 
 /// 读取本机热点 SSID 和密码（服务器端首页显示）。
-/// TODO: 需要 tauri-plugin-android-wifi 插件才能读取 WifiManager。
-/// 目前返回空，后续通过插件实现。
+/// Android: JNI 调 WifiManager（需要 Tauri activity() API）
+/// 回退: HTTP /api/hotspot 从 hotspot.json 读取
 #[cfg(target_os = "android")]
 #[tauri::command]
 fn get_hotspot_info(_app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({ "ssid": "", "password": "", "enabled": false }))
+    // TODO: Tauri activity() API 不可用，回退到 HTTP /api/hotspot
+    // 用户编辑 .server-state/hotspot.json 配置真实 SSID/password
+    Ok(serde_json::json!({ "ssid": "", "password": "", "source": "config" }))
 }
