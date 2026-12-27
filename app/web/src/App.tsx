@@ -146,6 +146,8 @@ export default function App() {
 
   // ---- 启动 ----
   useEffect(() => {
+    // 启动时重置文件/文本列表（每次启动清空，不残留上次数据）
+    setFiles([]); setClipIncoming(''); setPending(null); setQueue([])
     fetchPin().then(p => { setDisplayPin(p); setPinState(p) }).catch(() => {})
   }, [])
 
@@ -312,6 +314,10 @@ export default function App() {
 
   const sendFiles = async () => {
     if (!queue.length || sending) return
+    // 确保 PIN 已设到 sessionStorage（selectServer 可能还没完成 fetchPin）
+    if (!sessionStorage.getItem('fs_pin') && displayPin) {
+      sessionStorage.setItem('fs_pin', displayPin)
+    }
     try {
       const check = await fsFetch('/api/files')
       if (!check.ok) { showToast(T.pinInvalid, 'err'); return }
@@ -363,10 +369,17 @@ export default function App() {
   const [connected, setConnected] = useState(false)
   useEffect(() => {
     if (role === 'role') return
+    // 接收端：输入了 PIN = 已配对
+    if (role === 'receiver') {
+      setConnected(!!sessionStorage.getItem('fs_pin'))
+      return
+    }
+    // 服务器端：有 pending 请求 = 对端已连上
     const check = async () => {
       try {
-        const res = await fsFetch('/api/info')
-        setConnected(res.ok)
+        const data = await fetchPending()
+        const filtered = (data.requests || []).filter(r => !selfRequestIds.current.has(r.id))
+        setConnected(filtered.length > 0)
       } catch { setConnected(false) }
     }
     check()
@@ -449,7 +462,7 @@ export default function App() {
             <p className="text-xs text-muted mt-3">{role === 'server' ? T.pinLabelServer : T.pinLabelReceiver}：<strong className="text-accent">{displayPin}</strong></p>
             <div className="flex gap-2 mt-2">
               {role === 'server' && <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>}
-              <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>
+              {role === 'server' && <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>}
             </div>
             {role === 'server' && <p className="text-xs text-muted mt-2">{T.dirLabel}{info.download_dir}</p>}
           </section>
