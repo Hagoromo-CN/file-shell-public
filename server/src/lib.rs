@@ -243,6 +243,7 @@ pub fn build_router(port: u16) -> Router {
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
         .route("/api/pin", get(api_pin))
+        .route("/api/hotspot", get(api_hotspot))
         .route("/api/logs", get(logger::api_logs))
         .route(
             "/api/pin/set",
@@ -400,6 +401,21 @@ async fn pin_gate_middleware(
 /// 返回当前 PIN（UI 显示用）。
 pub async fn api_pin() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "pin": load_or_create_pin() }))
+}
+
+/// 返回热点配置（SSID/password），从 .server-state/hotspot.json 读取。
+/// 用户可手动编辑此文件配置真实热点信息。
+pub async fn api_hotspot() -> Json<serde_json::Value> {
+    let cfg = runtime_dir().join(".server-state").join("hotspot.json");
+    let mut out = serde_json::json!({ "ssid": "", "password": "", "configured": false });
+    if let Ok(text) = std::fs::read_to_string(&cfg) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+            out["ssid"] = val.get("ssid").cloned().unwrap_or(serde_json::Value::String("".into()));
+            out["password"] = val.get("password").cloned().unwrap_or(serde_json::Value::String("".into()));
+            out["configured"] = val.get("configured").cloned().unwrap_or(serde_json::Value::Bool(false));
+        }
+    }
+    Json(out)
 }
 
 // ---------------------------------------------------------------- 运行入口
