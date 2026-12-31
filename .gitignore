@@ -50,8 +50,9 @@ app/src-tauri/rustup-init.exe
 # ---- 安卓版预构建二进制（47MB，不入库）----
 termux/prebuilt/
 
-# ---- APK 签名工作目录（签名中间产物，不入库）----
-.apk-sign/
+# ---- 产物不入库（T0.4: include_dir! 自动发现，不需要提交构建产物）----
+server/static/*
+!server/static/.gitkeep
 
 # ---- installer 目录（含中文文件名，不入库）----
 app/src-tauri/installer/
@@ -59,6 +60,11 @@ app/src-tauri/installer/
 # ---- 杂项文档（不入库）----
 故障排查.md
 项目交接文档.md
+
+# ---- T0.6: repo hygiene ----
+.verify-apk.apk
+.npm-helpers/
+.app-data/
 
 # ---- 测试文件 ----
 selftest-test.bin
