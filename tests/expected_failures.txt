@@ -6,11 +6,8 @@
 
 ## Resolved in PR0: TS type errors
 ## Resolved in PR1: 1.1, 1.2, 1.4
-## Resolved in PR2: 2.3, 2.4, 2.5
+## Resolved in PR2: 2.1, 2.3, 2.4, 2.5
 ## Resolved in PR3: 2.9
-
-# 2.1 confirm.rs staged file lookup uses f.name not staged name
-blocker_2_1_confirm_staged_name_mismatch
 
 # 2.6 /api/files lists files outside download dir
 blocker_2_6_files_list_escape

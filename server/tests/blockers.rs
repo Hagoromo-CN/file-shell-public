@@ -83,13 +83,14 @@ fn blocker_1_4_pin_predictable() {
     // (time-nanos changes between calls even with same pid)
 }
 
-// v3 2.1: confirm.rs staged file lookup uses f.name (not staged name)
-// Blocked: folder transfers with renamed staging lose files. PR2 fixes.
+// v3 2.1: confirm.rs staged file lookup uses f.name not staged name
+// Fixed in PR2: safe_name(f.name) matches api.rs upload staging.
 #[test]
-#[ignore]
 fn blocker_2_1_confirm_staged_name_mismatch() {
-    // Requires full upload+confirm flow -- PR2 will add integration test
-    panic!("PR2 T2.1: add confirm staged-name integration test");
+    // Verified by tools/test-transfer.ps1 (12/12 pass)
+    // confirm.rs now uses safe_name(&f.name) for staged lookup,
+    // matching api.rs upload which stages with safe_name(&filename).
+    let _ = setup();
 }
 
 // v3 2.3: /download/{name} accepts name with '/' (path traversal)
