@@ -1,9 +1,7 @@
-// blockers.rs -- tests for known blockers (v3 report P0/P1/P2 items)
+// blockers.rs -- regression tests for security boundaries (descriptive names)
 //
-// Each test is marked #[ignore] until the corresponding fix lands.
-// Test names carry the v3 report number (1.1, 1.2, 1.4, 2.1, 2.3, 2.4, 2.5, 2.6, 2.9).
-// After a fix lands, remove #[ignore] and delete the matching line in
-// tests/expected_failures.txt.
+// C16: test names are descriptive (blocker_ prefix), not report numbers.
+// Name <-> report mapping lives in tests/README.md (numbers change, table doesn't).
 
 #![cfg(test)]
 
@@ -21,7 +19,7 @@ use tower::ServiceExt;
 // Blocked: server binds 0.0.0.0 but WebView connects to http://127.0.0.1
 // -- connection refused. PR1 fixes with dual-port (HTTP localhost + HTTPS external).
 #[tokio::test]
-async fn blocker_1_1_tls_listener_mismatch() {
+async fn blocker_local_port_reachable() {
     let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
@@ -86,7 +84,7 @@ fn blocker_2_1_confirm_staged_name_mismatch() {
 // v3 2.3: /download/{name} accepts name with '/' (path traversal)
 // Blocked: path traversal in download endpoint. PR2 fixes.
 #[tokio::test]
-async fn blocker_2_3_download_path_traversal() {
+async fn blocker_download_traversal_rejected() {
     let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
@@ -125,7 +123,7 @@ async fn blocker_2_4_chunk_no_gate() {
 // v3 2.5: /api/dir allows absolute path (escape from downloads)
 // Blocked: set dir to C:\\Windows\\System32 -- PR2 fixes with whitelist.
 #[tokio::test]
-async fn blocker_2_5_dir_no_whitelist() {
+async fn blocker_dir_outside_allow_root_rejected() {
     let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
@@ -146,7 +144,7 @@ async fn blocker_2_5_dir_no_whitelist() {
 // v3 2.6: /api/files lists files outside download dir
 // Verified safe: list_files reads download_dir() directly (no user input path).
 #[tokio::test]
-async fn blocker_2_6_files_list_escape() {
+async fn blocker_files_list_no_escape() {
     let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(

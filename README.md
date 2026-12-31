@@ -64,7 +64,7 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 |---|---|---|
 | 后端 | **Rust + axum + tokio** | 单一二进制，可直接嵌入 Tauri，桌面与移动端复用同一套代码 |
 | 前端 | **React 19 + Vite + Tailwind CSS** | 组件化 UI，类型安全，Vite 构建产物由 Rust `include_dir!` 内嵌 |
-| 桌面壳 | **Tauri 2** | 系统 WebView（WebView2 / WKWebView / WebKitGTK），替代自带 Chromium 的 Electron |
+| 桌面壳 | **Tauri 2** | 系统 WebView（WebView2 / WKWebView / WebKitGTK） |
 | 安装器 | NSIS（Windows） | currentUser 模式免管理员，自动引导 WebView2 运行时 |
 
 ## 🛡️ 安全模型
