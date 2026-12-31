@@ -143,3 +143,10 @@ export async function fetchClipboard(): Promise<{ text: string; mtime: number }>
   if (!res.ok) return { text: '', mtime: 0 }
   return res.json()
 }
+
+// T3.1: download token (short-lived, replaces PIN for download auth)
+export async function fetchDownloadToken(): Promise<{ token: string; expires_in: number }> {
+  const res = await fsFetch('/api/download-token')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}

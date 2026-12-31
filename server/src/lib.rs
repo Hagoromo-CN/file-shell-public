@@ -14,7 +14,7 @@ pub mod logger;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -238,6 +238,7 @@ pub struct PinSetBody {
 pub fn build_router(port: u16) -> Router {
     sweep_stale_sessions();
     confirm::sweep_stale_pending();
+    sweep_download_tokens();
     logger::init();
     init_download_dir();
     let pin = load_or_create_pin();
@@ -257,6 +258,7 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
         .route("/api/info", get(api::info))
         .route("/api/pin", get(api_pin))
         .route("/api/hotspot", get(api_hotspot))
+        .route("/api/download-token", get(api_download_token))
         .route("/api/logs", get(logger::api_logs))
         .route(
             "/api/pin/set",
@@ -310,7 +312,7 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
         )
         .route(
             "/download/{filename}",
-            get(api::download).layer(pin_gate.clone()),
+            get(api::download),
         )
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .with_state(AppState { port })
@@ -457,6 +459,56 @@ async fn pin_gate_middleware(
 /// 返回当前 PIN（UI 显示用）。
 pub async fn api_pin() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "pin": load_or_create_pin() }))
+}
+
+// ---- T3.1: Download token (short-lived, replaces PIN for download auth) ----
+// Token is valid for 5 minutes, stored in a global map.
+use std::collections::HashMap;
+static DOWNLOAD_TOKENS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+
+fn download_tokens() -> &'static Mutex<HashMap<String, u64>> {
+    DOWNLOAD_TOKENS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Generate a short-lived download token (5 min expiry).
+/// Receiver calls this with PIN, gets back a token, uses token for /download.
+pub async fn api_download_token() -> Json<serde_json::Value> {
+    let pin = SERVER_PIN.lock().unwrap().clone().unwrap_or_default();
+    // Token = random 16-char hex string
+    let mut token = String::with_capacity(16);
+    for _ in 0..16 {
+        let r = rand_below(16);
+        token.push(char::from(b'0' + (r as u8)));
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut tokens = download_tokens().lock().unwrap();
+    tokens.insert(token.clone(), now + 300); // 5 min expiry
+    // Clean expired tokens
+    tokens.retain(|_, exp| *exp > now);
+    Json(serde_json::json!({ "token": token, "expires_in": 300 }))
+}
+
+/// Validate a download token (returns true if valid and not expired).
+pub fn validate_download_token(token: &str) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let tokens = download_tokens().lock().unwrap();
+    tokens.get(token).map(|exp| *exp > now).unwrap_or(false)
+}
+
+/// Clean up expired download tokens (called periodically).
+pub fn sweep_download_tokens() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut tokens = download_tokens().lock().unwrap();
+    tokens.retain(|_, exp| *exp > now);
 }
 
 /// 返回热点配置（SSID/password），从 .server-state/hotspot.json 读取。

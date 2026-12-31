@@ -298,6 +298,21 @@ pub async fn download(
     UrlPath(filename): UrlPath<String>,
     headers_req: HeaderMap,
 ) -> Response {
+    // T3.1: manual auth -- accept either PIN (x-pin) or download token (x-download-token)
+    let pin = crate::SERVER_PIN.lock().unwrap().clone().unwrap_or_default();
+    let provided_pin = headers_req
+        .get("x-pin")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let token = headers_req
+        .get("x-download-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let authed = (provided_pin == pin && !pin.is_empty())
+        || crate::validate_download_token(token);
+    if !authed {
+        return api_error(StatusCode::FORBIDDEN, "PIN 或下载 token 校验失败");
+    }
     let clean = safe_name(&filename);
     let target = match resolve_inside(&crate::download_dir(), &clean) {
         Ok(p) => p,
