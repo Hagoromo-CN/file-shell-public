@@ -1,6 +1,6 @@
 [package]
 name = "file-shell"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 description = "File Shell 传输引擎（Rust 重写版，替代原 Python/FastAPI 后端）"
 
@@ -36,10 +36,8 @@ sha2 = "0.10"
 include_dir = "0.7"
 # 时区感知时间戳（chrono Local）
 chrono = "0.4"
-# TLS/SSL 加密（App 间配对，外部连接用 HTTPS）
-rcgen = "0.13"
-tokio-rustls = "0.26"
-rustls = "0.23"
+# CSPRNG（下载 token 生成，替换 rand_below）
+getrandom = "0.2"
 
 [profile.release]
 # 保留调试符号，出问题时 cargo run --release 也能打栈

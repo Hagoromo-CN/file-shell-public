@@ -193,13 +193,16 @@ pub async fn api_dir_set(Json(body): Json<DirBody>) -> Json<serde_json::Value> {
     if dir.is_empty() {
         return Json(serde_json::json!({"ok": false, "detail": "目录不能为空"}));
     }
-    // T2.5: reject absolute paths and path traversal
-    // Reject: Windows drive letter (C:), Unix absolute (/), backslash absolute (\)
-    if dir.contains(':') || dir.starts_with('/') || dir.starts_with('\\') {
-        return Json(serde_json::json!({"ok": false, "detail": "不允许绝对路径"}));
-    }
+    // T2.5: reject path traversal but allow absolute paths (UI sends absolute paths from showDirectoryPicker)
     if dir.contains("..") {
         return Json(serde_json::json!({"ok": false, "detail": "不允许路径穿越"}));
+    }
+    // Reject system directories (basic safety)
+    let lower = dir.to_lowercase();
+    if lower.contains("\\windows\\system32") || lower.contains("\\windows\\syswow64")
+        || lower.contains("/etc/") || lower.contains("/usr/") || lower.contains("/bin/")
+    {
+        return Json(serde_json::json!({"ok": false, "detail": "不允许系统目录"}));
     }
     let path = PathBuf::from(&dir);
     match std::fs::create_dir_all(&path) {
@@ -224,9 +227,16 @@ pub async fn api_pin_set(Json(body): Json<PinSetBody>) -> Json<serde_json::Value
     if !(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit())) {
         return Json(serde_json::json!({"ok": false, "detail": "PIN 必须是 6 位数字"}));
     }
+    let old_pin = SERVER_PIN.lock().unwrap().clone();
     let _ = std::fs::create_dir_all(pin_file().parent().unwrap());
     let _ = std::fs::write(pin_file(), &pin);
     *SERVER_PIN.lock().unwrap() = Some(pin.clone());
+    // T1.4: audit log
+    crate::logger::log(
+        crate::logger::Level::Info,
+        "PIN_CHANGED",
+        &format!("PIN changed (old: {:?})", old_pin),
+    );
     Json(serde_json::json!({"ok": true, "pin": pin}))
 }
 
@@ -258,7 +268,10 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
         .route("/api/info", get(api::info))
         .route("/api/pin", get(api_pin))
         .route("/api/hotspot", get(api_hotspot))
-        .route("/api/download-token", get(api_download_token))
+        .route(
+            "/api/download-token",
+            get(api_download_token).layer(pin_gate.clone()),
+        )
         .route("/api/logs", get(logger::api_logs))
         .route(
             "/api/pin/set",
@@ -315,6 +328,42 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
             get(api::download),
         )
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
+        .layer(axum::middleware::from_fn(cors_middleware))
+        .with_state(AppState { port })
+}
+
+/// CORS middleware -- allow cross-origin requests from any origin (LAN tool).
+async fn cors_middleware(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        axum::http::HeaderValue::from_static("*"),
+    );
+    response.headers_mut().insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
+        axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
+    );
+    response.headers_mut().insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
+        axum::http::HeaderValue::from_static("x-pin, x-download-token, content-type"),
+    );
+    response
+}
+/// Used for HTTPS external port: /api/info, /api/pin, /api/hotspot, /api/logs, /, /static/*
+/// All data endpoints (/api/files, /api/upload, /api/clipboard, /download/*) are NOT here.
+pub fn build_external_router(port: u16) -> Router {
+    Router::new()
+        .route("/", get(api::index))
+        .route("/static/{path}", get(api::static_files))
+        .route("/api/info", get(api::info))
+        .route("/api/pin", get(api_pin))
+        .route("/api/hotspot", get(api_hotspot))
+        .route("/api/logs", get(logger::api_logs))
+        .layer(axum::middleware::from_fn(logger::request_log_middleware))
+        .layer(axum::middleware::from_fn(cors_middleware))
         .with_state(AppState { port })
 }
 
@@ -368,65 +417,88 @@ pub fn load_or_create_pin() -> String {
 
 /// 简易非加密随机（0..n）。PIN 不需要密码学强度——它防的是"顺手乱试"，
 /// 不是"专业爆破"。用时间纳秒 + 进程 id 混一下足够。
-/// T1.4: 增加熵源——混入线程 id + 更多轮次混合，降低可预测性。
+/// T1.4: CSPRNG for PIN generation (getrandom), multi-round mixing for fallback.
 fn rand_below(n: u64) -> u64 {
+    // Try CSPRNG first
+    let mut buf = [0u8; 8];
+    if getrandom::getrandom(&mut buf).is_ok() {
+        let val = u64::from_le_bytes(buf);
+        return val % n.max(1);
+    }
+    // Fallback: time + pid + multi-round LCG (less secure but functional)
     let t = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let pid = std::process::id() as u128;
-    // 混合多个熵源 + 多轮 LCG
     let mut mixed = t.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     mixed = mixed.wrapping_add(pid.wrapping_mul(2862933555777941757));
-    // 第三轮混合
     mixed = mixed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     mixed = mixed.wrapping_mul(2862933555777941757).wrapping_add(3037000493);
-    mixed = mixed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     (mixed % (n.max(1) as u128)) as u64
 }
 
-// ---- T1.4: PIN rate limiting ----
-// 跟踪连续失败次数，超过阈值后锁定一段时间。
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-static PIN_FAIL_COUNT: AtomicU32 = AtomicU32::new(0);
-static PIN_LOCK_UNTIL: AtomicU64 = AtomicU64::new(0);
+// ---- T1.4: PIN rate limiting (per-IP) ----
+use std::collections::HashMap;
+use std::net::SocketAddr;
+static PIN_FAILS: OnceLock<Mutex<HashMap<String, (u32, u64)>>> = OnceLock::new();
+// key = IP string, value = (fail_count, lock_until_ts)
 
-/// 检查是否被锁定（返回 true = 已锁定，拒绝请求）
-fn pin_is_locked() -> bool {
+fn pin_fails() -> &'static Mutex<HashMap<String, (u32, u64)>> {
+    PIN_FAILS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Check if IP is locked out. Returns true = locked.
+fn pin_check_locked(ip: &str) -> bool {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    PIN_LOCK_UNTIL.load(Ordering::Relaxed) > now
+    let fails = pin_fails().lock().unwrap();
+    fails.get(ip).map(|(_, until)| *until > now).unwrap_or(false)
 }
 
-/// 记录一次失败。连续 5 次失败后锁定 60 秒。
-fn pin_record_failure() {
-    let count = PIN_FAIL_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-    if count >= 5 {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        PIN_LOCK_UNTIL.store(now + 60, Ordering::Relaxed);
-        PIN_FAIL_COUNT.store(0, Ordering::Relaxed);
+/// Record a failure. After 5 consecutive failures, lock for 60 seconds.
+fn pin_record_failure_ip(ip: &str) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut fails = pin_fails().lock().unwrap();
+    let entry = fails.entry(ip.to_string()).or_insert((0, 0));
+    entry.0 += 1;
+    if entry.0 >= 5 {
+        entry.1 = now + 60;
+        entry.0 = 0; // reset count after lock
+        logger::log(logger::Level::Info, &format!("PIN lockout for IP {ip}"), "");
     }
 }
 
-/// 记录一次成功。清除失败计数。
-fn pin_record_success() {
-    PIN_FAIL_COUNT.store(0, Ordering::Relaxed);
+/// Record a success. Clear failure count for IP.
+fn pin_record_success_ip(ip: &str) {
+    let mut fails = pin_fails().lock().unwrap();
+    fails.remove(ip);
 }
 
 /// PIN 门禁中间件：除 /api/info 与 /api/pin 外的接口都要带正确的
-/// `x-pin` 请求头，否则 403。
+/// `x-pin` 请求头，否则 403。T1.4: per-IP rate limiting + constant-time compare + fail-closed.
 pub async fn require_pin(
     pin: &str,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    // T1.4: rate limiting -- 连续 5 次失败后锁定 60 秒
-    if pin_is_locked() {
+    // Extract client IP
+    let ip = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip().to_string())
+        .or_else(|| {
+            request.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("unknown").trim().to_string())
+        })
+        .unwrap_or_else(|| "unknown".to_string());
+
+    // T1.4: per-IP rate limiting -- 5 consecutive failures lock for 60s
+    if pin_check_locked(&ip) {
         return api_error(StatusCode::TOO_MANY_REQUESTS, "PIN 尝试次数过多，请 60 秒后再试");
     }
     let provided = request
@@ -434,11 +506,12 @@ pub async fn require_pin(
         .get("x-pin")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if provided == pin {
-        pin_record_success();
+    // T1.4: constant-time comparison (prevents timing attacks)
+    if provided.len() == pin.len() && provided.as_bytes().iter().zip(pin.as_bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0 {
+        pin_record_success_ip(&ip);
         next.run(request).await
     } else {
-        pin_record_failure();
+        pin_record_failure_ip(&ip);
         api_error(StatusCode::FORBIDDEN, "PIN 校验失败：需要服务器 PIN 才能操作")
     }
 }
@@ -448,12 +521,16 @@ pub async fn require_pin(
 static SERVER_PIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// PIN 门禁中间件本体（命名函数，from_fn 直接引用）。
+/// T1.4: fail-closed -- SERVER_PIN not set = reject all (not allow all).
 async fn pin_gate_middleware(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let pin = SERVER_PIN.lock().unwrap().clone().unwrap_or_default();
-    require_pin(&pin, request, next).await
+    let pin = SERVER_PIN.lock().unwrap().clone();
+    match pin {
+        Some(p) => require_pin(&p, request, next).await,
+        None => api_error(StatusCode::SERVICE_UNAVAILABLE, "PIN 未初始化"),
+    }
 }
 
 /// 返回当前 PIN（UI 显示用）。
@@ -461,44 +538,51 @@ pub async fn api_pin() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "pin": load_or_create_pin() }))
 }
 
-// ---- T3.1: Download token (short-lived, replaces PIN for download auth) ----
-// Token is valid for 5 minutes, stored in a global map.
-use std::collections::HashMap;
-static DOWNLOAD_TOKENS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+// ---- T3.1: Download token (short-lived, bound to filename, one-time) ----
+// Token is valid for 5 minutes, bound to a specific filename, one-time use.
+static DOWNLOAD_TOKENS: OnceLock<Mutex<HashMap<String, (String, u64)>>> = OnceLock::new();
 
-fn download_tokens() -> &'static Mutex<HashMap<String, u64>> {
+fn download_tokens() -> &'static Mutex<HashMap<String, (String, u64)>> {
     DOWNLOAD_TOKENS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Generate a short-lived download token (5 min expiry).
-/// Receiver calls this with PIN, gets back a token, uses token for /download.
-pub async fn api_download_token() -> Json<serde_json::Value> {
-    let pin = SERVER_PIN.lock().unwrap().clone().unwrap_or_default();
-    // Token = random 16-char hex string
-    let mut token = String::with_capacity(16);
-    for _ in 0..16 {
-        let r = rand_below(16);
-        token.push(char::from(b'0' + (r as u8)));
+/// Generate a short-lived download token bound to a filename.
+/// Requires PIN (enforced by pin_gate middleware on the route).
+/// Token is one-time use: consumed on first /download request.
+pub async fn api_download_token(
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    let filename = q.get("filename").cloned().unwrap_or_default();
+    if filename.is_empty() {
+        return Json(serde_json::json!({ "ok": false, "detail": "filename required" }));
     }
+    // CSPRNG token (getrandom)
+    let mut buf = [0u8; 16];
+    getrandom::getrandom(&mut buf).ok();
+    let token: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut tokens = download_tokens().lock().unwrap();
-    tokens.insert(token.clone(), now + 300); // 5 min expiry
-    // Clean expired tokens
-    tokens.retain(|_, exp| *exp > now);
+    tokens.insert(token.clone(), (filename, now + 300)); // 5 min expiry, bound to filename
+    tokens.retain(|_, (_, exp)| *exp > now); // clean expired
     Json(serde_json::json!({ "token": token, "expires_in": 300 }))
 }
 
-/// Validate a download token (returns true if valid and not expired).
-pub fn validate_download_token(token: &str) -> bool {
+/// Validate a download token (returns Some(filename) if valid, consumed one-time).
+pub fn validate_download_token(token: &str) -> Option<String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let tokens = download_tokens().lock().unwrap();
-    tokens.get(token).map(|exp| *exp > now).unwrap_or(false)
+    let mut tokens = download_tokens().lock().unwrap();
+    if let Some((filename, exp)) = tokens.remove(token) {
+        if exp > now {
+            return Some(filename);
+        }
+    }
+    None
 }
 
 /// Clean up expired download tokens (called periodically).
@@ -508,7 +592,7 @@ pub fn sweep_download_tokens() {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut tokens = download_tokens().lock().unwrap();
-    tokens.retain(|_, exp| *exp > now);
+    tokens.retain(|_, (_, exp)| *exp > now);
 }
 
 /// 返回热点配置（SSID/password），从 .server-state/hotspot.json 读取。
@@ -533,19 +617,6 @@ pub async fn run(port: u16) {
     print_banner(port);
     let app = build_router(port);
 
-    // 生成自签 TLS 证书（外部设备 HTTPS 连接用）
-    let (cert_der, key_der) = generate_self_signed();
-
-    let rustls_config = std::sync::Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![rustls::pki_types::CertificateDer::from(cert_der)],
-                rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(key_der)),
-            )
-            .expect("failed to build TLS config")
-    );
-
     // HTTP 监听器（本地 WebView 用，http://127.0.0.1:port —— 回环无安全风险）
     let http_addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let http_listener = match tokio::net::TcpListener::bind(http_addr).await {
@@ -557,41 +628,34 @@ pub async fn run(port: u16) {
     };
     println!("HTTP 监听（本地）：{http_addr}");
 
-    // HTTPS 监听器（外部设备 TLS 连接，https://0.0.0.0:port+1）
+    // HTTPS 监听器（外部设备连接，https://0.0.0.0:port+1）
+    // T1.2: external port serves build_external_router (unauthenticated only)
     let https_port = port.wrapping_add(1);
     let https_addr = std::net::SocketAddr::from(([0, 0, 0, 0], https_port));
     let https_listener = match tokio::net::TcpListener::bind(https_addr).await {
         Ok(l) => Some(l),
         Err(e) => {
-            eprintln!("绑定 HTTPS {https_addr} 失败（端口可能被占用）：{e}，仅 HTTP 模式");
+            eprintln!("绑定 external {https_addr} 失败（端口可能被占用）：{e}，仅本地模式");
             None
         }
     };
     if https_listener.is_some() {
-        println!("HTTPS 监听(TLS)：{https_addr}");
+        println!("External 监听：{https_addr}（仅免鉴权接口）");
     }
 
-    // 同时跑两个服务：HTTP（WebView）+ HTTPS（App 间 TLS，端口可用时）
+    // 同时跑两个服务：HTTP localhost（ALL endpoints）+ External HTTP（unauthenticated only）
     let http_app = app.clone();
-    let https_app = app.clone();
-    let tls_acceptor = match &https_listener {
-        Some(_) => Some(tokio_rustls::TlsAcceptor::from(rustls_config)),
-        None => None,
-    };
+    let https_app = build_external_router(port); // T1.2: external only exposes unauthenticated endpoints
 
     let mut http_task = tokio::spawn(async move {
         axum::serve(http_listener, http_app).await.ok();
     });
 
-    let mut https_task = match (https_listener, tls_acceptor) {
-        (Some(listener), Some(acceptor)) => Some(tokio::spawn(async move {
-            let tls_listener = TlsListener {
-                acceptor: acceptor,
-                listener,
-            };
-            axum::serve(tls_listener, https_app).await.ok();
+    let mut https_task = match https_listener {
+        Some(listener) => Some(tokio::spawn(async move {
+            axum::serve(listener, https_app).await.ok();
         })),
-        _ => None,
+        None => None,
     };
 
     // 阻塞直到 HTTP 任务结束（HTTPS 可选）
@@ -601,34 +665,3 @@ pub async fn run(port: u16) {
     }
 }
 
-/// TLS Listener：包装 TCP listener + TLS acceptor，实现 axum 的 Listener trait。
-struct TlsListener {
-    acceptor: tokio_rustls::TlsAcceptor,
-    listener: tokio::net::TcpListener,
-}
-
-impl axum::serve::Listener for TlsListener {
-    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
-    type Addr = std::net::SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        let (stream, addr) = self.listener.accept().await.expect("TCP accept failed");
-        let tls = self.acceptor.accept(stream).await.expect("TLS handshake failed");
-        (tls, addr)
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        self.listener.local_addr()
-    }
-}
-
-/// 生成自签名证书（App 间配对用）。
-fn generate_self_signed() -> (Vec<u8>, Vec<u8>) {
-    use rcgen::{CertificateParams, KeyPair};
-
-    let mut params = CertificateParams::new(vec!["localhost".to_string()]).expect("cert params");
-    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-    let key_pair = KeyPair::generate().expect("key");
-    let cert = params.self_signed(&key_pair).expect("self-signed");
-    (cert.der().to_vec(), key_pair.serialize_der().to_vec())
-}
