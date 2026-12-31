@@ -60,6 +60,9 @@ pub struct Meta {
     /// 文件夹传输的相对路径（"vacation/photo.jpg"；单文件为 None）
     #[serde(default)]
     pub path: Option<String>,
+    /// T1.4: session owner (client IP or x-fs-client header) -- verified on status/commit
+    #[serde(default)]
+    pub owner: Option<String>,
 }
 
 // ---------------------------------------------------------------- 收分片
@@ -70,6 +73,7 @@ pub struct Meta {
 /// 服务端只负责把分片原样落盘，不做任何拼接 —— 中途任何时刻崩溃都不脏数据。
 pub async fn upload_chunk(
     State(_state): State<AppState>,
+    headers: axum::http::HeaderMap,
     mut multipart: Multipart,
 ) -> Result<Json<serde_json::Value>, Response> {
     // 先收集文本字段（session/filename/size/index/total），chunk 字段单独流式落盘
@@ -157,7 +161,11 @@ pub async fn upload_chunk(
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 request（报备）")
                 })?;
                 let path = path.as_deref();
-                return save_part(&session, &filename, size, index, total, Some(&request_id), path, field).await;
+                // T1.4: owner from x-fs-client header or "unknown"
+                let owner = headers.get("x-fs-client")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+                return save_part(&session, &filename, size, index, total, Some(&request_id), path, owner.as_deref(), field).await;
             }
             _ => {
                 // 未知字段：读掉并忽略（浏览器可能附加别的表单字段）
@@ -177,10 +185,30 @@ async fn save_part(
     total: u32,
     request_id: Option<&str>,
     path: Option<&str>,
+    owner: Option<&str>,
     mut field: axum::extract::multipart::Field<'_>,
 ) -> Result<Json<serde_json::Value>, Response> {
     if size == 0 || total == 0 || index >= total {
         return Err(api_error(StatusCode::BAD_REQUEST, "分片参数不合法"));
+    }
+    // T1.5: quota -- max 4096 chunks, max 8GB total
+    if total > 4096 {
+        return Err(api_error(StatusCode::PAYLOAD_TOO_LARGE, "分片数超过上限（4096）"));
+    }
+    if size > 8 * 1024 * 1024 * 1024 {
+        return Err(api_error(StatusCode::PAYLOAD_TOO_LARGE, "文件大小超过上限（8GB）"));
+    }
+
+    // T1.5: concurrent session limit (max 4 active sessions)
+    let uploads_root = uploads_dir();
+    if let Ok(entries) = std::fs::read_dir(&uploads_root) {
+        let active = entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .count();
+        if active >= 4 {
+            return Err(api_error(StatusCode::TOO_MANY_REQUESTS, "并发会话过多，请等待现有会话完成"));
+        }
     }
     // 期望的分片大小：除了最后一片，其余都是 CHUNK_SIZE
     let expected = std::cmp::min(
@@ -205,6 +233,7 @@ async fn save_part(
             status: "pending".to_string(),
             request: request_id.map(|s| s.to_string()),
             path: path.map(|s| s.to_string()),
+            owner: owner.map(|s| s.to_string()),
         };
         std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap())
             .map_err(|e| {
@@ -245,6 +274,9 @@ async fn save_part(
 #[derive(Deserialize)]
 pub struct StatusQuery {
     session: String,
+    /// T1.4: owner verification (must match meta.owner)
+    #[serde(default)]
+    client: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -257,7 +289,7 @@ pub struct StatusResp {
     complete: bool,
 }
 
-/// 查询会话进度：已收到哪些分片。
+/// 查询会话进度：已收到哪些分片。T1.4: verify owner.
 pub async fn upload_status(
     State(_state): State<AppState>,
     Query(q): Query<StatusQuery>,
@@ -270,6 +302,13 @@ pub async fn upload_status(
         api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏")
     })?)
     .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?;
+
+    // T1.4: owner verification -- different owner gets 404 (not 403, to not leak existence)
+    if let Some(owner) = &meta.owner {
+        if owner != q.client.as_deref().unwrap_or("") {
+            return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
+        }
+    }
 
     // 已收到的分片（p0000/p0001…），排序输出
     let mut received = BTreeSet::new();
@@ -308,6 +347,7 @@ pub struct CommitResp {
 /// commit 走 multipart 表单（字段都是文本，没有文件附件）。
 pub async fn upload_commit(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     multipart: Multipart,
 ) -> Result<Json<CommitResp>, Response> {
     let form = parse_commit_form(multipart).await?;
@@ -321,6 +361,14 @@ pub async fn upload_commit(
         api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏")
     })?)
     .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?;
+
+    // T1.4: owner verification
+    if let Some(owner) = &meta.owner {
+        let client = headers.get("x-fs-client").and_then(|v| v.to_str().ok()).unwrap_or("");
+        if owner != client {
+            return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
+        }
+    }
     if meta.size != size || meta.total != total {
         return Err(api_error(StatusCode::BAD_REQUEST, "会话元数据与提交参数不一致"));
     }

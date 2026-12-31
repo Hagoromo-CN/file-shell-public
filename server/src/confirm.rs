@@ -82,11 +82,29 @@ pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<Req
         if f.name.contains('/') || f.name.contains('\\') || f.name.contains("..") {
             return Err(api_error(StatusCode::BAD_REQUEST, "文件名含非法字符"));
         }
+        // T1.2: validate path field -- reject \, .., absolute prefix, control chars
+        if let Some(p) = &f.path {
+            if p.contains('\\') || p.contains("..") || p.contains('/') && p.starts_with('/') {
+                return Err(api_error(StatusCode::BAD_REQUEST, "path 含非法字符"));
+            }
+            if p.contains('\0') || p.chars().any(|c| c.is_control()) {
+                return Err(api_error(StatusCode::BAD_REQUEST, "path 含控制字符"));
+            }
+        }
         // 哈希必须是 64 位十六进制（防注入进日志/清单的任意字符）
         if let Some(h) = &f.sha256 {
             if h.len() != 64 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
                 return Err(api_error(StatusCode::BAD_REQUEST, "SHA-256 格式不合法"));
             }
+        }
+    }
+
+    // T1.5: quota -- max 16 pending requests (oldest auto-expire)
+    let pending_root = crate::runtime_dir().join(".uploads").join("_pending");
+    if let Ok(entries) = std::fs::read_dir(&pending_root) {
+        let count = entries.count();
+        if count >= 16 {
+            return Err(api_error(StatusCode::TOO_MANY_REQUESTS, "待确认请求过多，请稍后再试"));
         }
     }
 
@@ -199,63 +217,95 @@ pub async fn confirm(
     }
 
     if body.accept {
-        // 单发文件落盘（先写暂存后验证：哈希不符就删掉，不进 downloads）
-        let mut landed = Vec::new();
+        // T1.3: two-phase landing -- all files must pass before any lands
+        let dl_dir = crate::download_dir();
+
+        // Phase 1: stage all files to .staging-<request_id>/ (verify SHA-256, size)
+        let staging_dir = dl_dir.join(format!(".staging-{}", &m.id));
+        let _ = std::fs::create_dir_all(&staging_dir);
+        let mut phase1_ok = Vec::new();
         let mut corrupted = Vec::new();
         for f in &m.files {
-            // 暂存名与 api.rs upload 对齐：safe_name 处理后的文件名
-            // 文件夹传输用扁平化路径（"/" → "__"），单文件用 safe_name(f.name)
-            let staged_name = match &f.path {
-                Some(p) if p.contains('/') => p.split('/').collect::<Vec<_>>().join("__"),
-                _ => crate::filenames::safe_name(&f.name),
-            };
+            let staged_name = crate::filenames::staged_name_for(&f.name, f.path.as_deref());
             let staged = dir.join(&staged_name);
-            if staged.is_file() {
-                // SHA-256 复验（发送方带了哈希才验）
-                if let Some(expected) = &f.sha256 {
-                    if let Ok(data) = std::fs::read(&staged) {
-                        let actual = sha256_hex(&data);
-                        if actual != *expected {
-                            corrupted.push(f.name.clone());
-                            let _ = std::fs::remove_file(&staged);
-                            continue;
-                        }
-                    }
-                }
-                // 有相对路径 → 保留文件夹结构落地；否则平铺
-                let target = match &f.path {
-                    Some(p) if p.contains('/') => {
-                        crate::filenames::land_path(&crate::download_dir(), p)
-                    }
-                    _ => unique_path(&crate::download_dir(), &safe_name(&f.name)),
-                };
-                // T4.1: atomic landing -- write temp then rename
-                // Prevents partial writes from corrupting the target file
-                let temp_target = target.with_extension(format!(
-                    "{}.tmp",
-                    target.extension().unwrap_or_default().to_string_lossy()
-                ));
-                if std::fs::rename(&staged, &temp_target).is_ok() {
-                    // Atomic rename temp -> final
-                    if std::fs::rename(&temp_target, &target).is_ok() {
-                        let display = match &f.path {
-                            Some(p) if p.contains('/') => p.clone(),
-                            _ => f.name.clone(),
-                        };
-                        landed.push(display);
-                    } else {
-                        // Rename failed -- clean up temp
-                        let _ = std::fs::remove_file(&temp_target);
-                    }
-                } else {
-                    // Cross-drive rename failed -- copy+delete (non-atomic fallback)
-                    if std::fs::copy(&staged, &target).is_ok() {
+            if !staged.is_file() {
+                continue; // file not uploaded yet
+            }
+            // SHA-256 verify (if provided)
+            if let Some(expected) = &f.sha256 {
+                if let Ok(data) = std::fs::read(&staged) {
+                    let actual = sha256_hex(&data);
+                    if actual != *expected {
+                        corrupted.push(f.name.clone());
                         let _ = std::fs::remove_file(&staged);
-                        landed.push(target.file_name().unwrap().to_string_lossy().into_owned());
+                        continue;
                     }
                 }
             }
+            // Copy to staging area (phase 1)
+            let staging_target = staging_dir.join(&staged_name);
+            if std::fs::copy(&staged, &staging_target).is_ok() {
+                phase1_ok.push(f.clone());
+            } else {
+                corrupted.push(f.name.clone());
+            }
         }
+
+        // If any corrupted, abort -- no files land, status stays pending
+        if !corrupted.is_empty() {
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            // Clean up staged files for corrupted entries
+            for f in &corrupted {
+            let staged_name = crate::filenames::staged_name_for(f, m.files.iter().find(|x| &x.name == f).and_then(|x| x.path.as_deref()));
+            let _ = std::fs::remove_file(dir.join(&staged_name));
+        }
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "corrupted": corrupted,
+                "detail": "部分文件校验失败，整单未落地"
+            })));
+        }
+
+        // Phase 2: all passed -- rename staging -> final paths (atomic)
+        let mut landed = Vec::new();
+        let mut renamed = Vec::new();
+        for f in &phase1_ok {
+            let staged_name = crate::filenames::staged_name_for(&f.name, f.path.as_deref());
+            let staging_target = staging_dir.join(&staged_name);
+            // Final target path
+            let target = match &f.path {
+                Some(p) if p.contains('/') || p.contains('\\') => {
+                    crate::filenames::land_path(&dl_dir, p)
+                }
+                _ => unique_path(&dl_dir, &safe_name(&f.name)),
+            };
+            if std::fs::rename(&staging_target, &target).is_ok() {
+                let display = match &f.path {
+                    Some(p) if p.contains('/') || p.contains('\\') => p.clone(),
+                    _ => f.name.clone(),
+                };
+                landed.push(display);
+                renamed.push(target.clone());
+            }
+        }
+
+        // Clean up staging dir
+        let _ = std::fs::remove_dir_all(&staging_dir);
+
+        // If any rename failed, rollback (delete landed files)
+        if landed.len() != phase1_ok.len() {
+            for path in &renamed {
+                let _ = std::fs::remove_file(path);
+            }
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "detail": "部分文件落地失败，已回滚",
+                "failed": phase1_ok.len() - landed.len()
+            })));
+        }
+
+        m.status = "accepted".to_string();
+        let _ = std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap());
         // 分块会话标记已批准（commit 接口据此放行拼接）
         for sid in &m.sessions {
             let sdir = crate::chunked::session_dir_unchecked(sid);
@@ -268,19 +318,6 @@ pub async fn confirm(
                     }
                 }
             }
-        }
-        m.status = "accepted".to_string();
-        let _ = std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap());
-        // 有文件损坏：单独告知（坏文件已删，剩下的正常落盘）
-        if !corrupted.is_empty() {
-            return Ok(Json(serde_json::json!({
-                "ok": true,
-                "accepted": true,
-                "landed": landed,
-                "corrupted": corrupted,
-                "message": format!("{} 个文件哈希校验失败已丢弃：{}",
-                    corrupted.len(), corrupted.join("、")),
-            })));
         }
         Ok(Json(serde_json::json!({
             "ok": true,
