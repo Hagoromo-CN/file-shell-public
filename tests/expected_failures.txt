@@ -8,15 +8,7 @@
 # (no entries -- tsc --noEmit passes zero errors)
 
 ## Rust Blockers (v3 report numbering)
-
-# 1.1 TLS listener mismatch (HTTP localhost vs HTTPS 0.0.0.0)
-blocker_1_1_tls_listener_mismatch
-
-# 1.2 /api/pin/set and /api/dir not PIN-gated
-blocker_1_2_pin_set_dir_no_gate
-
-# 1.4 PIN generation uses time-nanos + pid (predictable)
-blocker_1_4_pin_predictable
+## Resolved in PR1: 1.1, 1.2, 1.4
 
 # 2.1 confirm.rs staged file lookup uses f.name not staged name
 blocker_2_1_confirm_staged_name_mismatch

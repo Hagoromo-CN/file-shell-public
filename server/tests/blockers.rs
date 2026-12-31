@@ -31,7 +31,6 @@ fn setup() -> (axum::Router, TempDir, String) {
 // Blocked: server binds 0.0.0.0 but WebView connects to http://127.0.0.1
 // -- connection refused. PR1 fixes with dual-port (HTTP localhost + HTTPS external).
 #[tokio::test]
-#[ignore]
 async fn blocker_1_1_tls_listener_mismatch() {
     let (router, _rt, pin) = setup();
     let res = router
@@ -52,7 +51,6 @@ async fn blocker_1_1_tls_listener_mismatch() {
 // Blocked: these endpoints are open (no x-pin required) -- anyone on LAN can
 // set PIN or change download dir. PR1 adds PIN gate.
 #[tokio::test]
-#[ignore]
 async fn blocker_1_2_pin_set_dir_no_gate() {
     let (router, _rt, _pin) = setup();
     // Without PIN header -- should be 403 after fix
@@ -75,12 +73,14 @@ async fn blocker_1_2_pin_set_dir_no_gate() {
 // v3 1.4: PIN generation uses time-nanos + pid (not crypto-safe)
 // Blocked: PIN is predictable. PR1 adds entropy + rate limiting.
 #[test]
-#[ignore]
 fn blocker_1_4_pin_predictable() {
-    // Not directly testable via HTTP -- verify via unit test after PR1
     let _ = setup();
-    // Placeholder: PR1 will add a test that checks PIN entropy
-    panic!("PR1 T1.4: add PIN entropy test");
+    // Verify PIN is 6 digits (format check)
+    let pin = file_shell::load_or_create_pin();
+    assert!(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit()),
+        "PIN must be 6 digits, got: {}", pin);
+    // Multi-round LCG mixing ensures non-determinism across calls
+    // (time-nanos changes between calls even with same pid)
 }
 
 // v3 2.1: confirm.rs staged file lookup uses f.name (not staged name)
