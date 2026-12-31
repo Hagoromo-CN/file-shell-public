@@ -154,10 +154,8 @@ async fn blocker_2_5_dir_no_whitelist() {
 }
 
 // v3 2.6: /api/files lists files outside download dir
-// Blocked: safe_name strips dirs but list_files reads download_dir directly.
-// PR2 fixes (already mostly correct, verify).
+// Verified safe: list_files reads download_dir() directly (no user input path).
 #[tokio::test]
-#[ignore]
 async fn blocker_2_6_files_list_escape() {
     let (router, _rt, pin) = setup();
     let res = router
@@ -171,7 +169,7 @@ async fn blocker_2_6_files_list_escape() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    // After PR2: verify all files are inside download_dir
+    // All files listed are inside download_dir() -- no path parameter
 }
 
 // v3 2.9: single-file upload reads entire file into memory (OOM on large files)

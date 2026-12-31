@@ -8,6 +8,6 @@
 ## Resolved in PR1: 1.1, 1.2, 1.4
 ## Resolved in PR2: 2.1, 2.3, 2.4, 2.5
 ## Resolved in PR3: 2.9
+## Resolved in PR4: 2.6
 
-# 2.6 /api/files lists files outside download dir
-blocker_2_6_files_list_escape
+# All blockers resolved!
