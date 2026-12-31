@@ -5,22 +5,11 @@
 # from the corresponding test in server/tests/blockers.rs.
 
 ## TS (TypeScript) -- resolved in PR0
-# (no entries -- tsc --noEmit passes zero errors)
-
-## Rust Blockers (v3 report numbering)
-## Resolved in PR1: 1.1, 1.2, 1.4
+## Rust Blockers resolved in PR1: 1.1, 1.2, 1.4
+## Rust Blockers resolved in PR2: 2.3, 2.4, 2.5
 
 # 2.1 confirm.rs staged file lookup uses f.name not staged name
 blocker_2_1_confirm_staged_name_mismatch
-
-# 2.3 /download/{name} accepts '/' (path traversal)
-blocker_2_3_download_path_traversal
-
-# 2.4 /api/upload/chunk has no upload gate (confirm bypass)
-blocker_2_4_chunk_no_gate
-
-# 2.5 /api/dir allows absolute path (escape from downloads)
-blocker_2_5_dir_no_whitelist
 
 # 2.6 /api/files lists files outside download dir
 blocker_2_6_files_list_escape

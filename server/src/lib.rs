@@ -193,6 +193,14 @@ pub async fn api_dir_set(Json(body): Json<DirBody>) -> Json<serde_json::Value> {
     if dir.is_empty() {
         return Json(serde_json::json!({"ok": false, "detail": "目录不能为空"}));
     }
+    // T2.5: reject absolute paths and path traversal
+    // Reject: Windows drive letter (C:), Unix absolute (/), backslash absolute (\)
+    if dir.contains(':') || dir.starts_with('/') || dir.starts_with('\\') {
+        return Json(serde_json::json!({"ok": false, "detail": "不允许绝对路径"}));
+    }
+    if dir.contains("..") {
+        return Json(serde_json::json!({"ok": false, "detail": "不允许路径穿越"}));
+    }
     let path = PathBuf::from(&dir);
     match std::fs::create_dir_all(&path) {
         Ok(_) => {

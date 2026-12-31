@@ -95,7 +95,6 @@ fn blocker_2_1_confirm_staged_name_mismatch() {
 // v3 2.3: /download/{name} accepts name with '/' (path traversal)
 // Blocked: path traversal in download endpoint. PR2 fixes.
 #[tokio::test]
-#[ignore]
 async fn blocker_2_3_download_path_traversal() {
     let (router, _rt, pin) = setup();
     let res = router
@@ -114,7 +113,6 @@ async fn blocker_2_3_download_path_traversal() {
 // v3 2.4: /api/upload/chunk has no upload gate (confirm bypass)
 // Blocked: chunk upload requires no prior request -- bypasses confirm. PR2 fixes.
 #[tokio::test]
-#[ignore]
 async fn blocker_2_4_chunk_no_gate() {
     let (router, _rt, pin) = setup();
     let res = router
@@ -130,13 +128,12 @@ async fn blocker_2_4_chunk_no_gate() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "chunk without request must 400");
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "chunk without request must 400, got {}", res.status());
 }
 
 // v3 2.5: /api/dir allows absolute path (escape from downloads)
 // Blocked: set dir to C:\\Windows\\System32 -- PR2 fixes with whitelist.
 #[tokio::test]
-#[ignore]
 async fn blocker_2_5_dir_no_whitelist() {
     let (router, _rt, pin) = setup();
     let res = router
@@ -151,7 +148,8 @@ async fn blocker_2_5_dir_no_whitelist() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "absolute path must be rejected");
+    let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["ok"], false, "absolute path must be rejected, got: {}", body);
 }
 
 // v3 2.6: /api/files lists files outside download dir

@@ -199,11 +199,11 @@ pub async fn confirm(
         let mut landed = Vec::new();
         let mut corrupted = Vec::new();
         for f in &m.files {
-            // 暂存名与 api.rs upload 对齐：文件夹传输用扁平化路径（"/" → "__"），
-            // 单文件用原始文件名。否则 confirm 找不到暂存文件。
+            // 暂存名与 api.rs upload 对齐：safe_name 处理后的文件名
+            // 文件夹传输用扁平化路径（"/" → "__"），单文件用 safe_name(f.name)
             let staged_name = match &f.path {
                 Some(p) if p.contains('/') => p.split('/').collect::<Vec<_>>().join("__"),
-                _ => f.name.clone(),
+                _ => crate::filenames::safe_name(&f.name),
             };
             let staged = dir.join(&staged_name);
             if staged.is_file() {
