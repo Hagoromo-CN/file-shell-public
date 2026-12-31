@@ -419,8 +419,9 @@ async fn cors_local(
         );
         return response;
     }
+    // N3: extract origin from REQUEST before next.run() consumes it
+    let origin = request.headers().get("origin").cloned();
     let mut response = next.run(request).await;
-    let origin = response.headers().get("origin").cloned();
     if let Some(o) = origin {
         let allowed = ["http://127.0.0.1:8765", "http://localhost:8765", "http://127.0.0.1", "http://localhost"];
         if allowed.contains(&o.to_str().unwrap_or("")) {
@@ -430,17 +431,14 @@ async fn cors_local(
     response
 }
 
-/// T0.1: External CORS -- loose for LAN, but never echo * and no x-pin in cross-origin.
+/// N3: External CORS -- no ACAO at all (external page is same-origin, no need for ACAO).
 async fn cors_external(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     if request.method() == axum::http::Method::OPTIONS {
-        let mut response = axum::response::Response::new(axum::body::Body::empty());
-        response.headers_mut().insert(
-            axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            axum::http::HeaderValue::from_static("*"),
-        );
+        // N3: no ACAO: * on external -- just 204 with methods/headers
+        let mut response = (axum::http::StatusCode::NO_CONTENT, axum::body::Body::empty()).into_response();
         response.headers_mut().insert(
             axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
             axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
@@ -449,13 +447,10 @@ async fn cors_external(
             axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
             axum::http::HeaderValue::from_static("x-download-token, content-type"),
         );
-        return (axum::http::StatusCode::NO_CONTENT, response).into_response();
+        return response;
     }
     let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        axum::http::HeaderValue::from_static("*"),
-    );
+    // N3: no ACAO on external -- prevents info leak (hostname/IP/download_dir)
     response
 }
 
@@ -668,21 +663,40 @@ async fn pin_gate_middleware(
     }
 }
 
-/// 返回当前 PIN（UI 显示用）。T0.1: same-origin only (prevent cross-origin PIN theft).
+/// 返回当前 PIN（UI 显示用）。N1: three-state Origin check.
+/// - Has Origin: must be in whitelist, else 403
+/// - No Origin: allow (same-origin page or non-browser client)
+/// - Sec-Fetch-Site: if present and "cross-site", always 403
 pub async fn api_pin(
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
-    // T0.1: same-origin check -- Origin must be 127.0.0.1/localhost, or x-fs-shell: 1 (desktop shell)
-    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let origin = headers.get("origin").cloned();
     let shell = headers.get("x-fs-shell").and_then(|v| v.to_str().ok()) == Some("1");
-    let same_origin = origin.map(|o| {
-        o == "http://127.0.0.1:8765" || o == "http://localhost:8765"
-            || o == "http://127.0.0.1" || o == "http://localhost"
-    }).unwrap_or(false);
-    if !same_origin && !shell {
+
+    // N1: three-state Origin check
+    let mut allowed = false;
+    match origin {
+        Some(o) => {
+            let o_str = o.to_str().unwrap_or("");
+            allowed = o_str == "http://127.0.0.1:8765" || o_str == "http://localhost:8765"
+                    || o_str == "http://127.0.0.1" || o_str == "http://localhost";
+        }
+        None => {
+            // No Origin = same-origin page or non-browser client -- allow
+            allowed = true;
+        }
+    }
+
+    // N1: Sec-Fetch-Site: if present and "cross-site", always 403
+    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        if sfs == "cross-site" {
+            return api_error(axum::http::StatusCode::FORBIDDEN, "PIN 仅限同源访问");
+        }
+    }
+
+    if !allowed && !shell {
         return api_error(axum::http::StatusCode::FORBIDDEN, "PIN 仅限同源访问");
     }
-    // T0.1: Cache-Control: no-store (prevent PIN caching)
     let body = serde_json::json!({ "pin": load_or_create_pin() });
     (axum::http::StatusCode::OK, [(axum::http::header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }

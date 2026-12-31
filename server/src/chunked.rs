@@ -226,6 +226,11 @@ async fn save_part(
     // 会话元数据写进 meta.json，断点续传时客户端靠 status 接口就能知道还缺哪些片
     let meta_path = sdir.join("meta.json");
     if !meta_path.exists() {
+        // N8: fail-closed -- new sessions MUST have owner (x-fs-client header)
+        let owner = owner.map(|s| s.to_string());
+        if owner.is_none() {
+            return Err(api_error(StatusCode::BAD_REQUEST, "新会话必须带 x-fs-client 头（会话归属）"));
+        }
         let meta = Meta {
             filename: filename.to_string(),
             size,

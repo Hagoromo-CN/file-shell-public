@@ -14,11 +14,26 @@ export function currentPin(): string {
   try { return sessionStorage.getItem('fs_pin') || '' } catch { return '' }
 }
 
-/** fetch with PIN header */
+// N8: clientId for session ownership (persisted in sessionStorage for resume)
+export function getClientId(): string {
+  try {
+    let id = sessionStorage.getItem('fs_client_id')
+    if (!id) {
+      id = crypto.randomUUID?.() || Date.now().toString(16)
+      sessionStorage.setItem('fs_client_id', id)
+    }
+    return id
+  } catch { return '' }
+}
+
+/** fetch with PIN + client headers */
 export async function fsFetch(url: string, options?: RequestInit): Promise<Response> {
   const pin = currentPin()
+  const clientId = getClientId()
   const headers = new Headers(options?.headers)
   if (pin) headers.set('x-pin', pin)
+  // N8: x-fs-client for session ownership verification
+  if (clientId) headers.set('x-fs-client', clientId)
   return fetch(`${base()}${url}`, { ...options, headers })
 }
 

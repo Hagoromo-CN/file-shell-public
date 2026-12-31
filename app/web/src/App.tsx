@@ -6,7 +6,7 @@ import { SpeedGauge } from './components/SpeedGauge'
 import {
   fetchInfo, fetchPin, fetchFiles, fetchPending, confirmRequest,
   requestUpload, setPin, setDir, fetchLogs, sendClipboard, fetchClipboard,
-  currentPin, fsFetch, setBaseUrl, fetchDownloadToken, fetchDirList,
+  currentPin, fsFetch, setBaseUrl, fetchDownloadToken, fetchDirList, getClientId,
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
@@ -280,24 +280,23 @@ export default function App() {
     })
   }
 
-  // T2.1: compute SHA-256 incrementally (crypto.subtle, streaming read)
-  async function computeSHA256(file: File): Promise<string> {
-    const chunkSize = 4 * 1024 * 1024 // 4MB chunks
-    const chunks: Array<Uint8Array> = []
-    let offset = 0
-    while (offset < file.size) {
-      const blob = file.slice(offset, Math.min(offset + chunkSize, file.size))
-      const buf = new Uint8Array(await blob.arrayBuffer())
-      chunks.push(buf)
-      offset += chunkSize
-    }
-    // Concatenate chunks into single buffer for crypto.subtle.digest
-    const totalLen = chunks.reduce((s, c) => s + c.length, 0)
-    const merged = new Uint8Array(totalLen)
-    let pos = 0
-    for (const c of chunks) { merged.set(c, pos); pos += c.length }
-    const hashBuf = await crypto.subtle.digest('SHA-256', merged)
-    return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('')
+  // N4: compute SHA-256 via Web Worker + hash-wasm (incremental, no full-file buffering)
+  // Peak memory = chunk size (4MB), not 2x file size
+  function computeSHA256(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./hash.worker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = (e: MessageEvent) => {
+          const data = e.data
+          if (data.done) {
+            worker.terminate()
+            resolve(data.hash)
+          } else if (data.progress !== undefined) {
+            setStatusText(`校验中 ${Math.round(data.progress)}%`)
+          }
+        }
+      worker.onerror = (e) => { worker.terminate(); reject(new Error('哈希计算失败')) }
+      worker.postMessage({ file })
+    })
   }
 
   async function sendChunked(file: File, path: string, requestId: string) {
@@ -322,6 +321,7 @@ export default function App() {
         const xhr = new XMLHttpRequest()
         xhr.open('POST', '/api/upload/chunk')
         xhr.setRequestHeader('x-pin', currentPin())
+        xhr.setRequestHeader('x-fs-client', getClientId())
         xhr.upload.addEventListener('progress', e => {
           if (e.lengthComputable) {
             const now = Date.now()
