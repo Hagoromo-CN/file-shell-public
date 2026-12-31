@@ -6,7 +6,7 @@ import { SpeedGauge } from './components/SpeedGauge'
 import {
   fetchInfo, fetchPin, fetchFiles, fetchPending, confirmRequest,
   requestUpload, setPin, setDir, fetchLogs, sendClipboard, fetchClipboard,
-  currentPin, fsFetch, setBaseUrl, fetchDownloadToken,
+  currentPin, fsFetch, setBaseUrl, fetchDownloadToken, fetchDirList,
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
@@ -133,6 +133,10 @@ export default function App() {
   // 目录编辑器
   const [dirEditor, setDirEditor] = useState(false)
   const [dirInput, setDirInput] = useState('')
+  // T3.1: server-side directory browser
+  const [dirBrowserPath, setDirBrowserPath] = useState('')
+  const [dirBrowserDirs, setDirBrowserDirs] = useState<string[]>([])
+  const [dirBrowserParent, setDirBrowserParent] = useState('')
 
   // PIN 编辑器
   const [pinEditor, setPinEditor] = useState(false)
@@ -536,7 +540,7 @@ export default function App() {
             {role === 'server' && (
               <>
                 <div className="flex gap-2 mt-2">
-                  <Button variant="ghost" small onClick={() => setDirEditor(true)}>📁 {T.changeDir}</Button>
+                  <Button variant="ghost" small onClick={() => { setDirEditor(true); openDirBrowser(); }}>📁 {T.changeDir}</Button>
                   <Button variant="ghost" small onClick={() => setPinEditor(true)}>🔑 {T.changePin}</Button>
                 </div>
                 <p className="text-xs text-muted mt-2">{T.dirLabel}{info.download_dir}</p>
@@ -688,15 +692,35 @@ export default function App() {
         </div>
       )}
 
-      {/* 目录编辑器 - 底部 sheet（用 showDirectoryPicker 原生菜单） */}
+      {/* 目录编辑器 - 底部 sheet（T3.1: 服务端目录浏览器） */}
       {dirEditor && (
         <div className="sheet-overlay" onClick={() => setDirEditor(false)}>
           <div className="sheet-panel" onClick={e => e.stopPropagation()}>
             <div className="sheet-handle" />
             <div className="px-5 pb-6 pt-2">
               <h3 className="text-base font-semibold mb-3">{T.saveDir}</h3>
-              <p className="text-xs text-muted mb-3">{info?.download_dir || ''}</p>
-              <Button onClick={pickDir}>{T.changeDir}</Button>
+              <p className="text-xs text-muted mb-2">{dirBrowserPath || info?.download_dir || ''}</p>
+              {/* T3.1: server-side directory browser */}
+              <div className="rounded-lg border border-line max-h-48 overflow-y-auto mb-3">
+                {dirBrowserDirs.length === 0 ? (
+                  <p className="text-xs text-muted p-3">无子目录</p>
+                ) : (
+                  dirBrowserDirs.map(d => (
+                    <button
+                      key={d}
+                      className="w-full text-left px-3 py-2 text-sm hover:bg-card-2 border-b border-line last:border-0"
+                      onClick={() => navigateDir(`${dirBrowserPath}/${d}`)}
+                    >
+                      📁 {d}
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="flex gap-2 mb-3">
+                <Button variant="ghost" small disabled={!dirBrowserParent} onClick={() => dirBrowserParent && navigateDir(dirBrowserParent)}>← 上一级</Button>
+                <Button variant="ghost" small onClick={() => openDirBrowser()}>刷新</Button>
+              </div>
+              <Button onClick={() => { setDirInput(dirBrowserPath); }}>选择此目录</Button>
               <div className="flex gap-2 mt-3">
                 <Button onClick={saveDir}>{T.save}</Button>
                 <Button variant="ghost" onClick={() => setDirEditor(false)}>{T.cancel}</Button>
@@ -728,16 +752,24 @@ export default function App() {
     </div>
   )
 
-  // showDirectoryPicker 原生菜单选择目录
-  async function pickDir() {
+  // T3.1: server-side directory browser (navigate within allow_root)
+  async function openDirBrowser(path?: string) {
+    const startPath = path || info?.download_dir || ''
     try {
-      const handle = await (window as any).showDirectoryPicker()
-      setDirInput(handle.name)
-      showToast(`已选择：${handle.name}`, 'ok')
-    } catch {
-      // 用户取消或 API 不可用
-      showToast('无法打开目录选择器，请手动输入路径', 'warn')
-    }
+      const data = await fetchDirList(startPath)
+      setDirBrowserPath(data.path)
+      setDirBrowserDirs(data.dirs)
+      setDirBrowserParent(data.parent)
+    } catch { showToast('无法打开目录浏览器', 'err') }
+  }
+
+  async function navigateDir(newPath: string) {
+    try {
+      const data = await fetchDirList(newPath)
+      setDirBrowserPath(data.path)
+      setDirBrowserDirs(data.dirs)
+      setDirBrowserParent(data.parent)
+    } catch { showToast('无法导航', 'err') }
   }
 
   async function saveDir() {

@@ -30,7 +30,6 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 
 - 🔐 **PIN 门禁**：全部数据接口要求 6 位 PIN（`x-pin` 请求头），接入控制
   与操作权限分离；服务端 PIN 持久化，重启不变，便于当面分享
-- 📷 **二维码直连**：扫码即达，无需手输 IP
 - ♻️ **断点续传**：大文件（≥8MB）走 2MB 分片通道；分片独立落盘、状态可查，
   页面刷新或断线重连后自动跳过已收分片；单片失败自动重试
 - ✅ **接收方确认**：发送前报备清单，数据进入暂存区；接收方确认接受后
@@ -43,7 +42,7 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 - 🔔 **传输完成通知**：应用内提示 + 系统通知（非安全上下文自动降级）+
   后台标题闪烁
 - 🌊 **流式 I/O**：上传、下载、拼接全程分块处理，4GB 文件内存占用恒定
-- 🏠 **纯本地资源**：CSS / JS / 二维码全部本地生成，无 CDN 依赖，
+- 🏠 **纯本地资源**：CSS / JS 全部本地生成，无 CDN 依赖，
   热点无外网场景可用
 - 📝 **结构化日志**：HTTP 请求（method / path / status / 耗时）、错误、
   调试日志落盘到 `.logs/`；设 `FILE_SHELL_DEBUG=1` 开启详细模式
@@ -55,7 +54,7 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
         │   设备 A（服务器端）  │          │   设备 B（客户端）    │
         │                      │          │                      │
         │  Rust + axum         │  ◄─────► │  浏览器               │
-        │  - 提供网页           │   HTTP   │  - 扫码或输入地址      │
+        │  - 提供网页           │   HTTP   │  - 输入地址连接        │
         │  - 接收文件           │          │  - 上传文件           │
         │  - 发送文件           │          │  - 下载文件           │
         └──────────────────────┘          └──────────────────────┘
@@ -182,7 +181,6 @@ downloads/            接收文件目录（运行时可配置，默认项目内�
 ## 🗺️ 路线图
 
 - [x] MVP：上传 / 下载 / 进度 / 多文件 / 拖拽 / 地址探测
-- [x] 二维码扫码直连
 - [x] 断点续传（分片通道）
 - [x] 传输完成通知
 - [x] 接收方确认机制
@@ -233,7 +231,6 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
 ## ✨ Features
 
 - 🔐 **PIN gate** — every data endpoint requires a 6-digit PIN (`x-pin` header); the server PIN persists across restarts so you can share it verbally
-- 📷 **QR direct-connect** — scan, done — no typing IPs
 - ♻️ **Resumable uploads** — files ≥8MB go through a 2MB chunk channel; chunks land independently, progress is queryable, refreshes/reconnects skip what's arrived; failed chunks retry automatically
 - ✅ **Receiver confirmation** — senders register a manifest first; data sits in staging until the receiver accepts it — strangers can't dump files into your folder
 - 🔏 **SHA-256 integrity** — sender computes a streaming hash, server re-verifies on confirm; corrupted files are rejected and reported
@@ -242,7 +239,7 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
 - 🎚️ **Range downloads** — 206 Partial Content for iOS Safari streaming
 - 🔔 **Completion notifications** — in-app toast + system notification (auto-fallback) + title flashing in background
 - 🌊 **Streaming I/O** — upload / download / stitch all chunked; a 4GB file uses ~1MB of memory
-- 🏠 **100% local assets** — CSS / JS / QR / hashing all local; works with zero internet (hotspot scenarios)
+- 🏠 **100% local assets** — CSS / JS all local; works with zero internet (hotspot scenarios)
 - 📝 **Structured logging** — HTTP requests (method / path / status / latency), errors, and debug logs to `.logs/`; set `FILE_SHELL_DEBUG=1` for verbose mode
 
 ## 🏛️ Architecture
@@ -252,7 +249,7 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
         │  Device A (server)   │          │  Device B (client)   │
         │                      │          │                      │
         │  Rust + axum         │  ◄─────► │  Browser 🌐          │
-        │  - serves the page   │   HTTP   │  - scan QR or type IP│
+        │  - serves the page   │   HTTP   │  - type address to connect│
         │  - receives files     │          │  - upload files      │
         │  - sends files        │          │  - download files    │
         └──────────────────────┘          └──────────────────────┘
@@ -367,7 +364,6 @@ app/web/              React frontend (Vite + TypeScript + Tailwind CSS)
 ## 🗺️ Roadmap
 
 - [x] MVP: upload / download / progress / multi-file / drag / address detection
-- [x] QR scan direct-connect
 - [x] Resumable chunked uploads
 - [x] Completion notifications
 - [x] Receiver confirmation
