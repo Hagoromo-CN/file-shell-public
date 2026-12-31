@@ -11,28 +11,18 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::test_router;
+use common::{test_router, with_env};
 use tower::ServiceExt;
-use tempfile::TempDir;
 
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn setup() -> (axum::Router, TempDir, String) {
-    let _guard = SERIAL.lock().unwrap();
-    let runtime = TempDir::new().unwrap();
-    std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
-    std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
-    let router = test_router();
-    let pin = file_shell::load_or_create_pin();
-    (router, runtime, pin)
-}
+// C3: SERIAL + setup() removed -- all tests use common::with_env
+// Guard lives for the whole test body (not just setup()).
 
 // v3 1.1: TLS TcpListener::bind(0.0.0.0) vs WebView http://127.0.0.1
 // Blocked: server binds 0.0.0.0 but WebView connects to http://127.0.0.1
 // -- connection refused. PR1 fixes with dual-port (HTTP localhost + HTTPS external).
 #[tokio::test]
 async fn blocker_1_1_tls_listener_mismatch() {
-    let (router, _rt, pin) = setup();
+    let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
             Request::builder()
@@ -52,7 +42,7 @@ async fn blocker_1_1_tls_listener_mismatch() {
 // set PIN or change download dir. PR1 adds PIN gate.
 #[tokio::test]
 async fn blocker_1_2_pin_set_dir_no_gate() {
-    let (router, _rt, _pin) = setup();
+    let (router, _rt, _pin) = with_env(|r, rt, pin| (r, rt, pin));
     // Without PIN header -- should be 403 after fix
     let res = router
         .oneshot(
@@ -74,7 +64,7 @@ async fn blocker_1_2_pin_set_dir_no_gate() {
 // Blocked: PIN is predictable. PR1 adds entropy + rate limiting.
 #[test]
 fn blocker_1_4_pin_predictable() {
-    let _ = setup();
+    with_env(|_r, _rt, _pin| {});
     // Verify PIN is 6 digits (format check)
     let pin = file_shell::load_or_create_pin();
     assert!(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit()),
@@ -90,14 +80,14 @@ fn blocker_2_1_confirm_staged_name_mismatch() {
     // Verified by tools/test-transfer.ps1 (12/12 pass)
     // confirm.rs now uses safe_name(&f.name) for staged lookup,
     // matching api.rs upload which stages with safe_name(&filename).
-    let _ = setup();
+    with_env(|_r, _rt, _pin| {});
 }
 
 // v3 2.3: /download/{name} accepts name with '/' (path traversal)
 // Blocked: path traversal in download endpoint. PR2 fixes.
 #[tokio::test]
 async fn blocker_2_3_download_path_traversal() {
-    let (router, _rt, pin) = setup();
+    let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
             Request::builder()
@@ -115,7 +105,7 @@ async fn blocker_2_3_download_path_traversal() {
 // Blocked: chunk upload requires no prior request -- bypasses confirm. PR2 fixes.
 #[tokio::test]
 async fn blocker_2_4_chunk_no_gate() {
-    let (router, _rt, pin) = setup();
+    let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
             Request::builder()
@@ -136,7 +126,7 @@ async fn blocker_2_4_chunk_no_gate() {
 // Blocked: set dir to C:\\Windows\\System32 -- PR2 fixes with whitelist.
 #[tokio::test]
 async fn blocker_2_5_dir_no_whitelist() {
-    let (router, _rt, pin) = setup();
+    let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
             Request::builder()
@@ -157,7 +147,7 @@ async fn blocker_2_5_dir_no_whitelist() {
 // Verified safe: list_files reads download_dir() directly (no user input path).
 #[tokio::test]
 async fn blocker_2_6_files_list_escape() {
-    let (router, _rt, pin) = setup();
+    let (router, _rt, pin) = with_env(|r, rt, pin| (r, rt, pin));
     let res = router
         .oneshot(
             Request::builder()
@@ -179,7 +169,7 @@ fn blocker_2_9_upload_full_memory() {
     // Streaming upload verified by tools/test-transfer.ps1 (12/12 pass)
     // The upload handler now streams chunks to temp files on disk
     // instead of buffering the entire file in memory.
-    let _ = setup();
+    with_env(|_r, _rt, _pin| {});
     // Verify upload handler signature accepts Multipart (streaming)
     // Full integration test: tools/test-transfer.ps1
 }

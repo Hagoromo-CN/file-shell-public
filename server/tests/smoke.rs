@@ -9,7 +9,7 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::test_router;
+use common::{test_router, serial};
 use file_shell::load_or_create_pin;
 use tower::ServiceExt;
 use tempfile::TempDir;
@@ -19,6 +19,7 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[tokio::test]
 async fn smoke_pin_auth() {
+    let _g = serial();
     let _guard = SERIAL.lock().unwrap();
 
     // Temp runtime dir -- build_router writes pin/logs/uploads here

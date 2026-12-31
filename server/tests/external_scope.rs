@@ -9,14 +9,18 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use file_shell::build_external_router;
+use common::serial;
+use file_shell::{build_external_router, build_router};
 use tower::ServiceExt;
 use tempfile::TempDir;
 
 fn setup() -> (axum::Router, TempDir, String) {
+    let _g = serial();
     let runtime = TempDir::new().unwrap();
     std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
     std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
+    // C2 fix: build_router sets SERVER_PIN global; build_external_router reads it
+    let _ = file_shell::build_router(8765);
     let pin = file_shell::load_or_create_pin();
     let router = build_external_router(8765);
     (router, runtime, pin)
@@ -171,4 +175,79 @@ async fn external_has_upload_chunk() {
         "/api/upload/chunk must be reachable on external (not 404), got {}",
         res.status()
     );
+}
+
+// C2: external router must NOT have /api/upload (R-4: no adding back routes)
+#[tokio::test]
+async fn external_rejects_plain_upload() {
+    let (router, _rt, pin) = setup();
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from("--b\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\ntest\r\n--b--\r\n"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/upload must 404 on external (R-4)");
+}
+
+// C2: single-chunk flow routes exist on external (request -> chunk -> commit)
+#[tokio::test]
+async fn external_accepts_single_chunk_flow() {
+    let (router, _rt, pin) = setup();
+    // Step 1: request must be reachable (200)
+    let manifest = serde_json::json!({
+        "files": [{"name": "test.bin", "size": 1024, "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}]
+    });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/request")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "request route must 200 on external");
+
+    // Step 2: chunk route must be reachable (not 404)
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/chunk")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from("--b\r\n--b--\r\n"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(res.status() != StatusCode::NOT_FOUND, "chunk route must be reachable on external, got {}", res.status());
+
+    // Step 3: commit route must be reachable (not 404)
+    let res = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/commit")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from("--b\r\n--b--\r\n"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(res.status() != StatusCode::NOT_FOUND, "commit route must be reachable on external, got {}", res.status());
 }
