@@ -4,16 +4,15 @@
 //! 直接把 file-shell 链进来当库用 —— 单进程跑后端 + 开窗口，
 //! 不用 spawn 子进程。CLI（file-shell.exe）走 main.rs 薄壳复用同一套代码。
 
-pub mod netinfo;
-pub mod filenames;
 pub mod api;
 pub mod chunked;
-pub mod confirm;
 pub mod clipboard;
+pub mod confirm;
+pub mod filenames;
 pub mod logger;
+pub mod netinfo;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,15 +22,14 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use serde_json;
 
 // ---------------------------------------------------------------- 基础配置
 
 pub const HOST: &str = "0.0.0.0"; // 关键：监听所有网卡。写 127.0.0.1 的话别的设备连不进来
 pub const DEFAULT_PORT: u16 = 8765;
 pub const CHUNK: usize = 1024 * 1024; // 1MB。读写文件分块，避免大文件把内存撑爆
-pub const CHUNK_SIZE: usize = 2 * 1024 * 1024;   // 分片上传协议的分片大小（与前端 app.js 一致）
-pub const CHUNK_THRESHOLD: usize = 8 * 1024 * 1024;   // 超过这个大小走分片通道（仅前端用）
+pub const CHUNK_SIZE: usize = 2 * 1024 * 1024; // 分片上传协议的分片大小（与前端 app.js 一致）
+pub const CHUNK_THRESHOLD: usize = 8 * 1024 * 1024; // 超过这个大小走分片通道（仅前端用）
 
 /// 运行时目录（.server-state / .logs / .uploads 都放这）：
 ///   - 桌面/CLI：项目根（env!("CARGO_MANIFEST_DIR") 的上一级），行为不变
@@ -55,7 +53,7 @@ pub fn sweep_stale_sessions() {
     if !uploads.is_dir() {
         return;
     }
-    let now = now_secs();
+    let _now = now_secs();
     let ttl: f64 = 24.0 * 3600.0;
     if let Ok(entries) = std::fs::read_dir(&uploads) {
         for entry in entries.flatten() {
@@ -98,7 +96,11 @@ pub fn sweep_staging() {
                 }
                 if let Ok(meta) = entry.metadata() {
                     if let Ok(mtime) = meta.modified() {
-                        if now.duration_since(mtime).map(|age| age > ttl).unwrap_or(false) {
+                        if now
+                            .duration_since(mtime)
+                            .map(|age| age > ttl)
+                            .unwrap_or(false)
+                        {
                             let _ = std::fs::remove_dir_all(&path);
                         }
                     }
@@ -133,12 +135,8 @@ pub fn now_secs() -> f64 {
 
 /// 从 start 开始找一个没被占用的端口（最多试 30 个）。
 pub fn pick_port(start: u16) -> Option<u16> {
-    for port in start..start.saturating_add(30) {
-        if std::net::TcpListener::bind((HOST, port)).is_ok() {
-            return Some(port);
-        }
-    }
-    None
+    (start..start.saturating_add(30))
+        .find(|port| std::net::TcpListener::bind((HOST, *port)).is_ok())
 }
 
 // ---------------------------------------------------------------- 启动横幅
@@ -182,7 +180,7 @@ pub struct AppState {
 /// 收到的文件目录（全局可切换：/api/dir 接口改它，UI 让用户自选）。
 ///   初始化优先级：download-dir.txt 配置文件 > FILE_SHELL_DIR 环境变量
 ///   > 项目根 downloads（桌面缺省）。
-///   切换后写回 download-dir.txt，重启保持。
+/// > 切换后写回 download-dir.txt，重启保持。
 static DOWNLOAD_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
 
 // T1.1: allow_root -- first-run records parent of download_dir as the only writable root.
@@ -224,7 +222,11 @@ fn init_download_dir() {
             if !text.is_empty() {
                 if let Ok(()) = std::fs::create_dir_all(&text) {
                     *DOWNLOAD_DIR.write().unwrap() = Some(PathBuf::from(&text));
-                    logger::log(logger::Level::Info, "下载目录", &format!("配置文件指定：{text}"));
+                    logger::log(
+                        logger::Level::Info,
+                        "下载目录",
+                        &format!("配置文件指定：{text}"),
+                    );
                     return;
                 }
             }
@@ -259,7 +261,11 @@ pub async fn api_dir_set(Json(body): Json<DirBody>) -> Json<serde_json::Value> {
         crate::logger::log(
             crate::logger::Level::Info,
             "DIR_DENIED",
-            &format!("dir change denied (not under allow_root {}): {}", root.display(), dir),
+            &format!(
+                "dir change denied (not under allow_root {}): {}",
+                root.display(),
+                dir
+            ),
         );
         return Json(serde_json::json!({"ok": false, "detail": "目录不在允许范围内"}));
     }
@@ -324,11 +330,7 @@ pub async fn api_pin_set(Json(body): Json<PinSetBody>) -> Json<serde_json::Value
     *SERVER_PIN.lock().unwrap() = Some(pin.clone());
     // C6: audit log WITHOUT old PIN value (old PIN was valid until this moment,
     // writing it into a plaintext log file = leaving credentials behind)
-    crate::logger::log(
-        crate::logger::Level::Info,
-        "PIN_CHANGED",
-        "PIN changed",
-    );
+    crate::logger::log(crate::logger::Level::Info, "PIN_CHANGED", "PIN changed");
     Json(serde_json::json!({"ok": true, "pin": pin}))
 }
 
@@ -351,7 +353,7 @@ pub fn build_router(port: u16) -> Router {
 /// T1.2: Router builder with explicit PIN state (for testability).
 /// Tests can call this directly without going through build_router's
 /// side effects (sweep/init/load_or_create_pin).
-pub fn build_router_with_state(port: u16, pin: String) -> Router {
+pub fn build_router_with_state(port: u16, _pin: String) -> Router {
     let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
     let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
     Router::new()
@@ -365,30 +367,18 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
             get(api_download_token).layer(pin_gate.clone()),
         )
         .route("/api/logs", get(logger::api_logs).layer(pin_gate.clone()))
-        .route(
-            "/api/pin/set",
-            post(api_pin_set).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/dir",
-            post(api_dir_set).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/dir/list",
-            get(api_dir_list).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/files",
-            get(api::list_files).layer(pin_gate.clone()),
-        )
+        .route("/api/pin/set", post(api_pin_set).layer(pin_gate.clone()))
+        .route("/api/dir", post(api_dir_set).layer(pin_gate.clone()))
+        .route("/api/dir/list", get(api_dir_list).layer(pin_gate.clone()))
+        .route("/api/files", get(api::list_files).layer(pin_gate.clone()))
         .route(
             "/api/upload",
-            post(api::upload).layer(big_body.clone()).layer(pin_gate.clone()),
+            post(api::upload).layer(big_body).layer(pin_gate.clone()),
         )
         .route(
             "/api/upload/chunk",
             post(chunked::upload_chunk)
-                .layer(big_body.clone())
+                .layer(big_body)
                 .layer(pin_gate.clone()),
         )
         .route(
@@ -419,10 +409,7 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
             "/api/clipboard/send",
             post(clipboard::send_clipboard).layer(pin_gate.clone()),
         )
-        .route(
-            "/download/{filename}",
-            get(api::download),
-        )
+        .route("/download/{filename}", get(api::download))
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .layer(axum::middleware::from_fn(cors_local))
         .with_state(AppState { port })
@@ -438,18 +425,31 @@ async fn cors_local(
     if request.method() == axum::http::Method::OPTIONS {
         let origin = request.headers().get("origin").cloned();
         let allowed_origins = [
-            "http://127.0.0.1:8765", "http://localhost:8765",
-            "http://127.0.0.1", "http://localhost",
+            "http://127.0.0.1:8765",
+            "http://localhost:8765",
+            "http://127.0.0.1",
+            "http://localhost",
         ];
-        let is_allowed = origin.as_ref().map(|o| {
-            allowed_origins.contains(&o.to_str().unwrap_or(""))
-        }).unwrap_or(false);
+        let is_allowed = origin
+            .as_ref()
+            .map(|o| allowed_origins.contains(&o.to_str().unwrap_or("")))
+            .unwrap_or(false);
         if !is_allowed {
-            return (axum::http::StatusCode::FORBIDDEN, [(axum::http::header::VARY, "Origin")]).into_response();
+            return (
+                axum::http::StatusCode::FORBIDDEN,
+                [(axum::http::header::VARY, "Origin")],
+            )
+                .into_response();
         }
-        let mut response = (axum::http::StatusCode::NO_CONTENT, axum::body::Body::empty()).into_response();
+        let mut response = (
+            axum::http::StatusCode::NO_CONTENT,
+            axum::body::Body::empty(),
+        )
+            .into_response();
         if let Some(o) = origin {
-            response.headers_mut().insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+            response
+                .headers_mut()
+                .insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
         }
         response.headers_mut().insert(
             axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
@@ -457,7 +457,9 @@ async fn cors_local(
         );
         response.headers_mut().insert(
             axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
-            axum::http::HeaderValue::from_static("x-pin, x-download-token, content-type, x-fs-shell"),
+            axum::http::HeaderValue::from_static(
+                "x-pin, x-download-token, content-type, x-fs-shell",
+            ),
         );
         return response;
     }
@@ -465,9 +467,16 @@ async fn cors_local(
     let origin = request.headers().get("origin").cloned();
     let mut response = next.run(request).await;
     if let Some(o) = origin {
-        let allowed = ["http://127.0.0.1:8765", "http://localhost:8765", "http://127.0.0.1", "http://localhost"];
+        let allowed = [
+            "http://127.0.0.1:8765",
+            "http://localhost:8765",
+            "http://127.0.0.1",
+            "http://localhost",
+        ];
         if allowed.contains(&o.to_str().unwrap_or("")) {
-            response.headers_mut().insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+            response
+                .headers_mut()
+                .insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
         }
     }
     response
@@ -480,7 +489,11 @@ async fn cors_external(
 ) -> axum::response::Response {
     if request.method() == axum::http::Method::OPTIONS {
         // N3: no ACAO: * on external -- just 204 with methods/headers
-        let mut response = (axum::http::StatusCode::NO_CONTENT, axum::body::Body::empty()).into_response();
+        let mut response = (
+            axum::http::StatusCode::NO_CONTENT,
+            axum::body::Body::empty(),
+        )
+            .into_response();
         response.headers_mut().insert(
             axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
             axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
@@ -491,7 +504,7 @@ async fn cors_external(
         );
         return response;
     }
-    let mut response = next.run(request).await;
+    let response = next.run(request).await;
     // N3: no ACAO on external -- prevents info leak (hostname/IP/download_dir)
     response
 }
@@ -518,7 +531,7 @@ pub fn build_external_router(port: u16) -> Router {
         .route(
             "/api/upload/chunk",
             post(chunked::upload_chunk)
-                .layer(big_body.clone())
+                .layer(big_body)
                 .layer(pin_gate.clone()),
         )
         .route(
@@ -530,10 +543,7 @@ pub fn build_external_router(port: u16) -> Router {
             post(chunked::upload_commit).layer(pin_gate.clone()),
         )
         // Download (requires PIN or token)
-        .route(
-            "/download/{filename}",
-            get(api::download),
-        )
+        .route("/download/{filename}", get(api::download))
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .layer(axum::middleware::from_fn(cors_external))
         .with_state(AppState { port })
@@ -603,10 +613,16 @@ fn rand_below(n: u64) -> u64 {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let pid = std::process::id() as u128;
-    let mut mixed = t.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let mut mixed = t
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
     mixed = mixed.wrapping_add(pid.wrapping_mul(2862933555777941757));
-    mixed = mixed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-    mixed = mixed.wrapping_mul(2862933555777941757).wrapping_add(3037000493);
+    mixed = mixed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    mixed = mixed
+        .wrapping_mul(2862933555777941757)
+        .wrapping_add(3037000493);
     (mixed % (n.max(1) as u128)) as u64
 }
 
@@ -627,7 +643,10 @@ fn pin_check_locked(ip: &str) -> bool {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let fails = pin_fails().lock().unwrap();
-    fails.get(ip).map(|(_, until)| *until > now).unwrap_or(false)
+    fails
+        .get(ip)
+        .map(|(_, until)| *until > now)
+        .unwrap_or(false)
 }
 
 /// Record a failure. After 5 consecutive failures, lock for 60 seconds.
@@ -665,13 +684,20 @@ pub async fn require_pin(
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip().to_string())
         .or_else(|| {
-            request.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("unknown").trim().to_string())
+            request
+                .headers()
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.split(',').next().unwrap_or("unknown").trim().to_string())
         })
         .unwrap_or_else(|| "unknown".to_string());
 
     // T1.4: per-IP rate limiting -- 5 consecutive failures lock for 60s
     if pin_check_locked(&ip) {
-        return api_error(StatusCode::TOO_MANY_REQUESTS, "PIN 尝试次数过多，请 60 秒后再试");
+        return api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "PIN 尝试次数过多，请 60 秒后再试",
+        );
     }
     let provided = request
         .headers()
@@ -679,12 +705,22 @@ pub async fn require_pin(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     // T1.4: constant-time comparison (prevents timing attacks)
-    if provided.len() == pin.len() && provided.as_bytes().iter().zip(pin.as_bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0 {
+    if provided.len() == pin.len()
+        && provided
+            .as_bytes()
+            .iter()
+            .zip(pin.as_bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+    {
         pin_record_success_ip(&ip);
         next.run(request).await
     } else {
         pin_record_failure_ip(&ip);
-        api_error(StatusCode::FORBIDDEN, "PIN 校验失败：需要服务器 PIN 才能操作")
+        api_error(
+            StatusCode::FORBIDDEN,
+            "PIN 校验失败：需要服务器 PIN 才能操作",
+        )
     }
 }
 
@@ -709,25 +745,25 @@ async fn pin_gate_middleware(
 /// - Has Origin: must be in whitelist, else 403
 /// - No Origin: allow (same-origin page or non-browser client)
 /// - Sec-Fetch-Site: if present and "cross-site", always 403
-pub async fn api_pin(
-    headers: axum::http::HeaderMap,
-) -> axum::response::Response {
+pub async fn api_pin(headers: axum::http::HeaderMap) -> axum::response::Response {
     let origin = headers.get("origin").cloned();
     let shell = headers.get("x-fs-shell").and_then(|v| v.to_str().ok()) == Some("1");
 
     // N1: three-state Origin check
-    let mut allowed = false;
-    match origin {
+    // Has Origin: must be in whitelist; No Origin: allow (same-origin or non-browser)
+    let allowed = match origin {
         Some(o) => {
             let o_str = o.to_str().unwrap_or("");
-            allowed = o_str == "http://127.0.0.1:8765" || o_str == "http://localhost:8765"
-                    || o_str == "http://127.0.0.1" || o_str == "http://localhost";
+            matches!(
+                o_str,
+                "http://127.0.0.1:8765"
+                    | "http://localhost:8765"
+                    | "http://127.0.0.1"
+                    | "http://localhost"
+            )
         }
-        None => {
-            // No Origin = same-origin page or non-browser client -- allow
-            allowed = true;
-        }
-    }
+        None => true,
+    };
 
     // N1: Sec-Fetch-Site: if present and "cross-site", always 403
     if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
@@ -740,7 +776,12 @@ pub async fn api_pin(
         return api_error(axum::http::StatusCode::FORBIDDEN, "PIN 仅限同源访问");
     }
     let body = serde_json::json!({ "pin": load_or_create_pin() });
-    (axum::http::StatusCode::OK, [(axum::http::header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+    (
+        axum::http::StatusCode::OK,
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(body),
+    )
+        .into_response()
 }
 
 // ---- T3.1: Download token (short-lived, bound to filename, one-time) ----
@@ -807,9 +848,18 @@ pub async fn api_hotspot() -> Json<serde_json::Value> {
     let mut out = serde_json::json!({ "ssid": "", "password": "", "configured": false });
     if let Ok(text) = std::fs::read_to_string(&cfg) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
-            out["ssid"] = val.get("ssid").cloned().unwrap_or(serde_json::Value::String("".into()));
-            out["password"] = val.get("password").cloned().unwrap_or(serde_json::Value::String("".into()));
-            out["configured"] = val.get("configured").cloned().unwrap_or(serde_json::Value::Bool(false));
+            out["ssid"] = val
+                .get("ssid")
+                .cloned()
+                .unwrap_or(serde_json::Value::String("".into()));
+            out["password"] = val
+                .get("password")
+                .cloned()
+                .unwrap_or(serde_json::Value::String("".into()));
+            out["configured"] = val
+                .get("configured")
+                .cloned()
+                .unwrap_or(serde_json::Value::Bool(false));
         }
     }
     Json(out)
@@ -866,16 +916,15 @@ pub async fn run(port: u16) {
     let http_app = app.clone();
     let ext_app = build_external_router(port);
 
-    let mut http_task = tokio::spawn(async move {
+    let http_task = tokio::spawn(async move {
         axum::serve(http_listener, http_app).await.ok();
     });
 
-    let mut ext_task = match ext_listener {
-        Some(listener) => Some(tokio::spawn(async move {
+    let ext_task = ext_listener.map(|listener| {
+        tokio::spawn(async move {
             axum::serve(listener, ext_app).await.ok();
-        })),
-        None => None,
-    };
+        })
+    });
 
     // 阻塞直到 HTTP 任务结束（External 可选）
     http_task.await.ok();
@@ -883,4 +932,3 @@ pub async fn run(port: u16) {
         task.await.ok();
     }
 }
-

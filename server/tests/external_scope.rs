@@ -10,9 +10,9 @@ mod common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::serial;
-use file_shell::{build_external_router, build_router};
-use tower::ServiceExt;
+use file_shell::build_external_router;
 use tempfile::TempDir;
+use tower::ServiceExt;
 
 fn setup() -> (axum::Router, TempDir, String) {
     let _g = serial();
@@ -41,7 +41,11 @@ async fn external_no_logs() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/logs must 404 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "/api/logs must 404 on external"
+    );
 }
 
 // T0.2: /api/pin not on external router -> 404
@@ -58,7 +62,11 @@ async fn external_no_pin() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/pin must 404 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "/api/pin must 404 on external"
+    );
 }
 
 // T0.2: /api/pin/set not on external router -> 404
@@ -78,7 +86,11 @@ async fn external_no_pin_set() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/pin/set must 404 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "/api/pin/set must 404 on external"
+    );
 }
 
 // T0.2: /api/files not on external router -> 404
@@ -96,7 +108,11 @@ async fn external_no_files() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/files must 404 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "/api/files must 404 on external"
+    );
 }
 
 // T0.2: /api/upload/confirm not on external router -> 404
@@ -116,7 +132,11 @@ async fn external_no_confirm() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/upload/confirm must 404 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "/api/upload/confirm must 404 on external"
+    );
 }
 
 // T0.2: /api/clipboard not on external router -> 404
@@ -134,7 +154,11 @@ async fn external_no_clipboard() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/clipboard must 404 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "/api/clipboard must 404 on external"
+    );
 }
 
 // T0.2: /api/info IS on external router -> 200
@@ -151,7 +175,11 @@ async fn external_has_info() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK, "/api/info must 200 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "/api/info must 200 on external"
+    );
 }
 
 // T0.2: /api/upload/chunk IS on external router -> 400 (missing session, not 404)
@@ -194,7 +222,11 @@ async fn external_rejects_plain_upload() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "/api/upload must 404 on external (R-4)");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "/api/upload must 404 on external (R-4)"
+    );
 }
 
 // C2: single-chunk flow routes exist on external (request -> chunk -> commit)
@@ -218,7 +250,11 @@ async fn external_accepts_single_chunk_flow() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK, "request route must 200 on external");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "request route must 200 on external"
+    );
 
     // Step 2: chunk route must be reachable (not 404)
     let res = router
@@ -234,7 +270,11 @@ async fn external_accepts_single_chunk_flow() {
         )
         .await
         .unwrap();
-    assert!(res.status() != StatusCode::NOT_FOUND, "chunk route must be reachable on external, got {}", res.status());
+    assert!(
+        res.status() != StatusCode::NOT_FOUND,
+        "chunk route must be reachable on external, got {}",
+        res.status()
+    );
 
     // Step 3: commit route must be reachable (not 404)
     let res = router
@@ -249,5 +289,9 @@ async fn external_accepts_single_chunk_flow() {
         )
         .await
         .unwrap();
-    assert!(res.status() != StatusCode::NOT_FOUND, "commit route must be reachable on external, got {}", res.status());
+    assert!(
+        res.status() != StatusCode::NOT_FOUND,
+        "commit route must be reachable on external, got {}",
+        res.status()
+    );
 }

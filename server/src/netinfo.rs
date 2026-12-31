@@ -16,7 +16,7 @@ use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
 /// 决定"如果要发往外网，该走哪张网卡"。然后问这个 socket
 /// 它被绑定到了哪个本地 IP —— 那就是默认出口网卡的地址。
 fn ip_by_udp_probe() -> Vec<String> {
-    let mut sock = match UdpSocket::bind("0.0.0.0:0") {
+    let sock = match UdpSocket::bind("0.0.0.0:0") {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
@@ -62,10 +62,7 @@ fn is_usable(ip: &str) -> bool {
         return false;
     }
     // 第一版只做 IPv4（降低复杂度）
-    match ip.parse::<IpAddr>() {
-        Ok(IpAddr::V4(_)) => true,
-        _ => false,
-    }
+    matches!(ip.parse::<IpAddr>(), Ok(IpAddr::V4(_)))
 }
 
 /// 返回本机所有可供局域网访问的 IPv4 地址，按可靠性排序。

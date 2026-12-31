@@ -35,13 +35,13 @@ pub fn safe_name(raw: &str) -> String {
         }
     }
     // 4. Windows 不允许结尾是点或空格
-    let trimmed = cleaned.trim_end_matches(|c| c == '.' || c == ' ');
+    let trimmed = cleaned.trim_end_matches(['.', ' ']);
     // 5. 保留名（CON/NUL/COM1…）前面加下划线。
     //    与 Python 版正则 ^(CON|...)(\.|$) 对齐：精确等于保留名，或保留名后跟点。
     let upper = trimmed.to_ascii_uppercase();
-    let reserved_hit = RESERVED.split_whitespace().any(|r| {
-        upper == *r || upper.starts_with(&format!("{}.", r))
-    });
+    let reserved_hit = RESERVED
+        .split_whitespace()
+        .any(|r| upper == *r || upper.starts_with(&format!("{}.", r)));
     let final_name = if reserved_hit {
         format!("_{}", trimmed)
     } else {
@@ -98,7 +98,10 @@ pub fn resolve_inside(dir: &std::path::Path, name: &str) -> Result<std::path::Pa
 /// downloads 下的真实目录结构。除最后一段外都是目录（逐段 safe_name 后
 /// mkdir），最后一段是文件名（unique_path 查重）。
 pub fn land_path(dir: &std::path::Path, relative: &str) -> std::path::PathBuf {
-    let segments: Vec<&str> = relative.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let segments: Vec<&str> = relative
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
     if segments.is_empty() {
         return unique_path(dir, "未命名文件");
     }
@@ -133,6 +136,26 @@ pub fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
             return dir.join(candidate);
         }
         index += 1;
+    }
+}
+
+/// T1.2: staged_name_for -- shared by confirm.rs and api.rs upload.
+/// Splits path by both / and \, applies safe_name to each segment, joins with "__".
+/// Returns safe_name(name) if no path.
+pub fn staged_name_for(name: &str, path: Option<&str>) -> String {
+    match path {
+        Some(p) if p.contains('/') || p.contains('\\') => {
+            // Split by both / and \
+            let segments: Vec<&str> = p.split(['/', '\\']).collect();
+            let safe_segments: Vec<String> = segments.iter().map(|s| safe_name(s)).collect();
+            // If only one segment (no real path), use safe_name(name)
+            if safe_segments.len() <= 1 || safe_segments.iter().all(|s| s.is_empty()) {
+                safe_name(name)
+            } else {
+                safe_segments.join("__")
+            }
+        }
+        _ => safe_name(name),
     }
 }
 
@@ -191,7 +214,11 @@ mod tests {
         // 从其他盘启动时静态资源/下载目录全部失效（白屏 bug）。
         let p = std::path::Path::new("H:\\File_Shell\\server\\static\\app.css");
         let norm = normalize(p);
-        assert!(norm.starts_with("H:\\"), "盘符必须保留，实际：{}", norm.display());
+        assert!(
+            norm.starts_with("H:\\"),
+            "盘符必须保留，实际：{}",
+            norm.display()
+        );
         assert!(norm.ends_with("app.css"));
     }
 
@@ -212,43 +239,36 @@ mod tests {
         let path = "..\\..\\.server-state\\pin";
         let result = staged_name_for(name, Some(path));
         // Must not contain .. or separators
-        assert!(!result.contains(".."), "staged_name must not contain ..: {}", result);
-        assert!(!result.contains('/'), "staged_name must not contain /: {}", result);
-        assert!(!result.contains('\\'), "staged_name must not contain \\: {}", result);
+        assert!(
+            !result.contains(".."),
+            "staged_name must not contain ..: {}",
+            result
+        );
+        assert!(
+            !result.contains('/'),
+            "staged_name must not contain /: {}",
+            result
+        );
+        assert!(
+            !result.contains('\\'),
+            "staged_name must not contain \\: {}",
+            result
+        );
     }
 
     #[test]
     fn staged_name_for_splits_forward_slash() {
         let result = staged_name_for("photo.jpg", Some("vacation/photo.jpg"));
-        assert!(result.contains("vacation__photo.jpg") || result == "photo.jpg",
-            "staged_name should join path segments: {}", result);
+        assert!(
+            result.contains("vacation__photo.jpg") || result == "photo.jpg",
+            "staged_name should join path segments: {}",
+            result
+        );
     }
 
     #[test]
     fn staged_name_for_no_path() {
         let result = staged_name_for("photo.jpg", None);
         assert_eq!(result, safe_name("photo.jpg"));
-    }
-}
-
-/// T1.2: staged_name_for -- shared by confirm.rs and api.rs upload.
-/// Splits path by both / and \, applies safe_name to each segment, joins with "__".
-/// Returns safe_name(name) if no path.
-pub fn staged_name_for(name: &str, path: Option<&str>) -> String {
-    match path {
-        Some(p) if p.contains('/') || p.contains('\\') => {
-            // Split by both / and \
-            let segments: Vec<&str> = p.split(|c| c == '/' || c == '\\').collect();
-            let safe_segments: Vec<String> = segments.iter()
-                .map(|s| safe_name(s))
-                .collect();
-            // If only one segment (no real path), use safe_name(name)
-            if safe_segments.len() <= 1 || safe_segments.iter().all(|s| s.is_empty()) {
-                safe_name(name)
-            } else {
-                safe_segments.join("__")
-            }
-        }
-        _ => safe_name(name),
     }
 }

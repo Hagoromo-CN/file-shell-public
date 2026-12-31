@@ -11,12 +11,7 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::{
-    extract::State,
-    http::StatusCode,
-    response::Response,
-    Json,
-};
+use axum::{extract::State, http::StatusCode, response::Response, Json};
 use serde::{Deserialize, Serialize};
 
 use crate::filenames::{safe_name, unique_path};
@@ -70,7 +65,10 @@ pub struct RequestBody {
 }
 
 /// 发送方报备：文件清单先给服务端，暂不传数据。
-pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<RequestBody>) -> Result<Json<serde_json::Value>, Response> {
+pub async fn upload_request(
+    State(_state): State<AppState>,
+    Json(body): Json<RequestBody>,
+) -> Result<Json<serde_json::Value>, Response> {
     if body.files.is_empty() {
         return Err(api_error(StatusCode::BAD_REQUEST, "文件清单为空"));
     }
@@ -104,18 +102,23 @@ pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<Req
     if let Ok(entries) = std::fs::read_dir(&pending_root) {
         let count = entries.count();
         if count >= 16 {
-            return Err(api_error(StatusCode::TOO_MANY_REQUESTS, "待确认请求过多，请稍后再试"));
+            return Err(api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "待确认请求过多，请稍后再试",
+            ));
         }
     }
 
     // request_id：浏览器 crypto.randomUUID 的兜底（同前端 newSessionId）
     let id = simple_request_id();
     let dir = pending_dir(&id)?;
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| {
-            crate::logger::log_error("confirm::upload_request", &format!("创建暂存目录失败：{e}"));
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建暂存目录失败：{e}"))
-        })?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        crate::logger::log_error("confirm::upload_request", &format!("创建暂存目录失败：{e}"));
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("创建暂存目录失败：{e}"),
+        )
+    })?;
 
     let manifest = Manifest {
         id: id.clone(),
@@ -124,11 +127,17 @@ pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<Req
         status: "pending".to_string(),
         created: now_secs(),
     };
-    std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap())
-        .map_err(|e| {
-            crate::logger::log_error("confirm::upload_request", &format!("写清单失败：{e}"));
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写清单失败：{e}"))
-        })?;
+    std::fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .map_err(|e| {
+        crate::logger::log_error("confirm::upload_request", &format!("写清单失败：{e}"));
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("写清单失败：{e}"),
+        )
+    })?;
 
     Ok(Json(serde_json::json!({ "request_id": id })))
 }
@@ -203,7 +212,7 @@ pub struct ConfirmBody {
 ///       分块会话在 manifest 里标记 accepted，commit 接口据此放行。
 /// 拒绝：暂存文件与关联会话全部删除。
 pub async fn confirm(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     Json(body): Json<ConfirmBody>,
 ) -> Result<Json<serde_json::Value>, Response> {
     let dir = pending_dir(&body.request_id)?;
@@ -256,9 +265,15 @@ pub async fn confirm(
             let _ = std::fs::remove_dir_all(&staging_dir);
             // Clean up staged files for corrupted entries
             for f in &corrupted {
-            let staged_name = crate::filenames::staged_name_for(f, m.files.iter().find(|x| &x.name == f).and_then(|x| x.path.as_deref()));
-            let _ = std::fs::remove_file(dir.join(&staged_name));
-        }
+                let staged_name = crate::filenames::staged_name_for(
+                    f,
+                    m.files
+                        .iter()
+                        .find(|x| &x.name == f)
+                        .and_then(|x| x.path.as_deref()),
+                );
+                let _ = std::fs::remove_file(dir.join(&staged_name));
+            }
             return Ok(Json(serde_json::json!({
                 "ok": false,
                 "corrupted": corrupted,
@@ -305,7 +320,10 @@ pub async fn confirm(
         }
 
         m.status = "accepted".to_string();
-        let _ = std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap());
+        let _ = std::fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_string_pretty(&m).unwrap(),
+        );
         // 分块会话标记已批准（commit 接口据此放行拼接）
         for sid in &m.sessions {
             let sdir = crate::chunked::session_dir_unchecked(sid);
@@ -314,7 +332,10 @@ pub async fn confirm(
                 if let Ok(text) = std::fs::read_to_string(&meta_path) {
                     if let Ok(mut meta) = serde_json::from_str::<crate::chunked::Meta>(&text) {
                         meta.status = "approved".to_string();
-                        let _ = std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap());
+                        let _ = std::fs::write(
+                            &meta_path,
+                            serde_json::to_string_pretty(&meta).unwrap(),
+                        );
                     }
                 }
             }
@@ -357,7 +378,7 @@ pub fn sweep_stale_pending() {
             let Ok(text) = std::fs::read_to_string(dir.join("manifest.json")) else {
                 continue;
             };
-            let Ok(m) : Result<Manifest, _> = serde_json::from_str(&text) else {
+            let Ok(m): Result<Manifest, _> = serde_json::from_str(&text) else {
                 continue;
             };
             if m.status == "pending" && now - m.created > PENDING_TTL_SECS {
@@ -374,7 +395,10 @@ pub fn sweep_stale_pending() {
 pub fn require_pending_dir(request_id: &str) -> Result<PathBuf, Response> {
     let dir = pending_dir(request_id)?;
     if !dir.join("manifest.json").is_file() {
-        return Err(api_error(StatusCode::NOT_FOUND, "报备请求不存在，请重新报备"));
+        return Err(api_error(
+            StatusCode::NOT_FOUND,
+            "报备请求不存在，请重新报备",
+        ));
     }
     Ok(dir)
 }
@@ -385,14 +409,20 @@ pub fn attach_session(request_id: &str, session: &str) -> Result<(), Response> {
     let text = std::fs::read(dir.join("manifest.json"))
         .map_err(|_| api_error(StatusCode::NOT_FOUND, "报备请求不存在，请重新报备"))?;
     let mut m: Manifest = serde_json::from_slice(&text)
-            .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "清单损坏"))?;
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "清单损坏"))?;
     if m.status != "pending" {
-        return Err(api_error(StatusCode::CONFLICT, "该请求已被处理，无法继续上传"));
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "该请求已被处理，无法继续上传",
+        ));
     }
     if !m.sessions.contains(&session.to_string()) {
         m.sessions.push(session.to_string());
-        std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap())
-            .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "更新清单失败"))?;
+        std::fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_string_pretty(&m).unwrap(),
+        )
+        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "更新清单失败"))?;
     }
     Ok(())
 }
@@ -407,7 +437,10 @@ pub fn check_request_status(request_id: &str) -> Result<(), Response> {
     match m.status.as_str() {
         "approved" | "accepted" => Ok(()),
         "rejected" => Err(api_error(StatusCode::FORBIDDEN, "接收方已拒绝该请求")),
-        _ => Err(api_error(StatusCode::FORBIDDEN, "文件已传完，等待接收方确认后才会保存")),
+        _ => Err(api_error(
+            StatusCode::FORBIDDEN,
+            "文件已传完，等待接收方确认后才会保存",
+        )),
     }
 }
 

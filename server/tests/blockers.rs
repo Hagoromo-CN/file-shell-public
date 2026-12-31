@@ -9,7 +9,7 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{test_router, with_env};
+use common::with_env;
 use tower::ServiceExt;
 
 // C3: SERIAL + setup() removed -- all tests use common::with_env
@@ -48,14 +48,16 @@ async fn blocker_1_2_pin_set_dir_no_gate() {
                 .uri("/api/pin/set")
                 .method("POST")
                 .header("content-type", "application/json")
-                .body(axum::body::Body::from(
-                    r#"{"pin":"654321"}"#,
-                ))
+                .body(axum::body::Body::from(r#"{"pin":"654321"}"#))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::FORBIDDEN, "/api/pin/set must require PIN");
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "/api/pin/set must require PIN"
+    );
 }
 
 // v3 1.4: PIN generation uses time-nanos + pid (not crypto-safe)
@@ -65,8 +67,11 @@ fn blocker_1_4_pin_predictable() {
     with_env(|_r, _rt, _pin| {});
     // Verify PIN is 6 digits (format check)
     let pin = file_shell::load_or_create_pin();
-    assert!(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit()),
-        "PIN must be 6 digits, got: {}", pin);
+    assert!(
+        pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit()),
+        "PIN must be 6 digits, got: {}",
+        pin
+    );
     // Multi-round LCG mixing ensures non-determinism across calls
     // (time-nanos changes between calls even with same pid)
 }
@@ -96,7 +101,11 @@ async fn blocker_download_traversal_rejected() {
         )
         .await
         .unwrap();
-    assert_ne!(res.status(), StatusCode::OK, "path traversal must not return file");
+    assert_ne!(
+        res.status(),
+        StatusCode::OK,
+        "path traversal must not return file"
+    );
 }
 
 // v3 2.4: /api/upload/chunk has no upload gate (confirm bypass)
@@ -117,7 +126,12 @@ async fn blocker_2_4_chunk_no_gate() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "chunk without request must 400, got {}", res.status());
+    assert_eq!(
+        res.status(),
+        StatusCode::BAD_REQUEST,
+        "chunk without request must 400, got {}",
+        res.status()
+    );
 }
 
 // v3 2.5: /api/dir allows absolute path (escape from downloads)
@@ -137,8 +151,17 @@ async fn blocker_dir_outside_allow_root_rejected() {
         )
         .await
         .unwrap();
-    let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(body["ok"], false, "absolute path must be rejected, got: {}", body);
+    let body: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        body["ok"], false,
+        "absolute path must be rejected, got: {}",
+        body
+    );
 }
 
 // v3 2.6: /api/files lists files outside download dir
@@ -177,7 +200,7 @@ fn blocker_2_9_upload_full_memory() {
 // on Windows we verify sweep runs without panic on existing/new staging dirs.
 #[test]
 fn staging_dir_is_swept_after_ttl() {
-    with_env(|router, runtime, pin| {
+    with_env(|_router, runtime, _pin| {
         let staging_root = runtime.path().join("staging");
         let _ = std::fs::create_dir_all(&staging_root);
 
@@ -189,18 +212,24 @@ fn staging_dir_is_swept_after_ttl() {
 
         // Sweep -- recent dir must survive (under 24h TTL)
         file_shell::sweep_staging();
-        assert!(recent_dir.exists(), "recent staging dir must survive sweep (under TTL)");
+        assert!(
+            recent_dir.exists(),
+            "recent staging dir must survive sweep (under TTL)"
+        );
 
         // Sweep is idempotent (running twice must not panic or delete recent)
         file_shell::sweep_staging();
-        assert!(recent_dir.exists(), "recent staging dir must survive second sweep");
+        assert!(
+            recent_dir.exists(),
+            "recent staging dir must survive second sweep"
+        );
     });
 }
 
 // C8: legacy .staging-* in downloads is cleaned (one-time compat)
 #[test]
 fn legacy_staging_in_downloads_is_cleaned() {
-    with_env(|router, runtime, pin| {
+    with_env(|_router, runtime, _pin| {
         let dl = runtime.path().join("downloads");
         let _ = std::fs::create_dir_all(&dl);
 
@@ -212,6 +241,9 @@ fn legacy_staging_in_downloads_is_cleaned() {
         // Sweep (removes legacy unconditionally)
         file_shell::sweep_staging();
 
-        assert!(!legacy_dir.exists(), "legacy .staging-* in downloads must be cleaned");
+        assert!(
+            !legacy_dir.exists(),
+            "legacy .staging-* in downloads must be cleaned"
+        );
     });
 }

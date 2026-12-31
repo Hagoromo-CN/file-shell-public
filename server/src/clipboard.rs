@@ -8,10 +8,12 @@
 use axum::{http::StatusCode, response::Response, Json};
 use serde::{Deserialize, Serialize};
 
-use crate::{api_error};
+use crate::api_error;
 
 fn clipboard_file() -> std::path::PathBuf {
-    crate::runtime_dir().join(".server-state").join("clipboard.json")
+    crate::runtime_dir()
+        .join(".server-state")
+        .join("clipboard.json")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,8 +38,12 @@ pub async fn send_clipboard(
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(&file, serde_json::to_string_pretty(&data).unwrap())
-        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写剪贴板失败：{e}")))?;
+    std::fs::write(&file, serde_json::to_string_pretty(&data).unwrap()).map_err(|e| {
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("写剪贴板失败：{e}"),
+        )
+    })?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
