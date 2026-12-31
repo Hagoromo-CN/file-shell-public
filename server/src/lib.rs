@@ -352,16 +352,78 @@ async fn cors_middleware(
     );
     response
 }
-/// Used for HTTPS external port: /api/info, /api/pin, /api/hotspot, /api/logs, /, /static/*
-/// All data endpoints (/api/files, /api/upload, /api/clipboard, /download/*) are NOT here.
+/// T1.2: External-facing router -- ALL endpoints with PIN gate.
+/// External port (0.0.0.0:port+1) serves this; localhost HTTP also serves build_router.
+/// The PIN gate middleware is the security boundary -- data endpoints require x-pin.
+/// /api/info, /api/pin, /api/hotspot, /api/logs are unauthenticated (by design).
 pub fn build_external_router(port: u16) -> Router {
+    let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
+    let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
     Router::new()
         .route("/", get(api::index))
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
         .route("/api/pin", get(api_pin))
         .route("/api/hotspot", get(api_hotspot))
+        .route(
+            "/api/download-token",
+            get(api_download_token).layer(pin_gate.clone()),
+        )
         .route("/api/logs", get(logger::api_logs))
+        .route(
+            "/api/pin/set",
+            post(api_pin_set).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/dir",
+            post(api_dir_set).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/files",
+            get(api::list_files).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload",
+            post(api::upload).layer(big_body.clone()).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/chunk",
+            post(chunked::upload_chunk)
+                .layer(big_body.clone())
+                .layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/status",
+            get(chunked::upload_status).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/commit",
+            post(chunked::upload_commit).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/request",
+            post(confirm::upload_request).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/requests",
+            get(confirm::list_requests).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/upload/confirm",
+            post(confirm::confirm).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/clipboard",
+            get(clipboard::get_clipboard).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/clipboard/send",
+            post(clipboard::send_clipboard).layer(pin_gate.clone()),
+        )
+        .route(
+            "/download/{filename}",
+            get(api::download),
+        )
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .layer(axum::middleware::from_fn(cors_middleware))
         .with_state(AppState { port })

@@ -278,10 +278,12 @@ export default function App() {
 
   async function sendChunked(file: File, path: string, requestId: string) {
     const total = Math.ceil(file.size / CHUNK_SIZE)
+    // Generate ONE session ID for all chunks + commit
+    const sessionId = Date.now().toString(36)
     for (let i = 0; i < total; i++) {
       const blob = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size))
       const form = new FormData()
-      form.append('session', Date.now().toString(36))
+      form.append('session', sessionId)
       form.append('request', requestId)
       form.append('filename', file.name)
       form.append('path', path || '')
@@ -325,7 +327,7 @@ export default function App() {
       })
     }
     const form = new FormData()
-    form.append('session', `chunk_${Date.now()}`)
+    form.append('session', sessionId)
     form.append('filename', file.name)
     form.append('size', String(file.size))
     form.append('total', String(total))
