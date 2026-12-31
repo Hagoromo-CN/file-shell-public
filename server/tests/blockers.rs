@@ -1,0 +1,185 @@
+// blockers.rs -- tests for known blockers (v3 report P0/P1/P2 items)
+//
+// Each test is marked #[ignore] until the corresponding fix lands.
+// Test names carry the v3 report number (1.1, 1.2, 1.4, 2.1, 2.3, 2.4, 2.5, 2.6, 2.9).
+// After a fix lands, remove #[ignore] and delete the matching line in
+// tests/expected_failures.txt.
+
+#![cfg(test)]
+
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use common::test_router;
+use tower::ServiceExt;
+use tempfile::TempDir;
+
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn setup() -> (axum::Router, TempDir, String) {
+    let _guard = SERIAL.lock().unwrap();
+    let runtime = TempDir::new().unwrap();
+    std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
+    std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
+    let router = test_router();
+    let pin = file_shell::load_or_create_pin();
+    (router, runtime, pin)
+}
+
+// v3 1.1: TLS TcpListener::bind(0.0.0.0) vs WebView http://127.0.0.1
+// Blocked: server binds 0.0.0.0 but WebView connects to http://127.0.0.1
+// -- connection refused. PR1 fixes with dual-port (HTTP localhost + HTTPS external).
+#[tokio::test]
+#[ignore]
+async fn blocker_1_1_tls_listener_mismatch() {
+    let (router, _rt, pin) = setup();
+    let res = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/files")
+                .header("x-pin", &pin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    // After PR1: HTTPS on external port works, HTTP on localhost works
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+// v3 1.2: auth boundary -- /api/pin/set and /api/dir are PIN-gated
+// Blocked: these endpoints are open (no x-pin required) -- anyone on LAN can
+// set PIN or change download dir. PR1 adds PIN gate.
+#[tokio::test]
+#[ignore]
+async fn blocker_1_2_pin_set_dir_no_gate() {
+    let (router, _rt, _pin) = setup();
+    // Without PIN header -- should be 403 after fix
+    let res = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/pin/set")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"pin":"654321"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN, "/api/pin/set must require PIN");
+}
+
+// v3 1.4: PIN generation uses time-nanos + pid (not crypto-safe)
+// Blocked: PIN is predictable. PR1 adds entropy + rate limiting.
+#[test]
+#[ignore]
+fn blocker_1_4_pin_predictable() {
+    // Not directly testable via HTTP -- verify via unit test after PR1
+    let _ = setup();
+    // Placeholder: PR1 will add a test that checks PIN entropy
+    panic!("PR1 T1.4: add PIN entropy test");
+}
+
+// v3 2.1: confirm.rs staged file lookup uses f.name (not staged name)
+// Blocked: folder transfers with renamed staging lose files. PR2 fixes.
+#[test]
+#[ignore]
+fn blocker_2_1_confirm_staged_name_mismatch() {
+    // Requires full upload+confirm flow -- PR2 will add integration test
+    panic!("PR2 T2.1: add confirm staged-name integration test");
+}
+
+// v3 2.3: /download/{name} accepts name with '/' (path traversal)
+// Blocked: path traversal in download endpoint. PR2 fixes.
+#[tokio::test]
+#[ignore]
+async fn blocker_2_3_download_path_traversal() {
+    let (router, _rt, pin) = setup();
+    let res = router
+        .oneshot(
+            Request::builder()
+                .uri("/download/..%2F..%2Fetc%2Fpasswd")
+                .header("x-pin", &pin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(res.status(), StatusCode::OK, "path traversal must not return file");
+}
+
+// v3 2.4: /api/upload/chunk has no upload gate (confirm bypass)
+// Blocked: chunk upload requires no prior request -- bypasses confirm. PR2 fixes.
+#[tokio::test]
+#[ignore]
+async fn blocker_2_4_chunk_no_gate() {
+    let (router, _rt, pin) = setup();
+    let res = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/chunk")
+                .method("POST")
+                .header("x-pin", &pin)
+                .body(Body::from(
+                    "--boundary\r\nContent-Disposition: form-data; name=\"session\"\r\n\r\nabc\r\n--boundary\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\nfake\r\n--boundary--\r\n",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "chunk without request must 400");
+}
+
+// v3 2.5: /api/dir allows absolute path (escape from downloads)
+// Blocked: set dir to C:\\Windows\\System32 -- PR2 fixes with whitelist.
+#[tokio::test]
+#[ignore]
+async fn blocker_2_5_dir_no_whitelist() {
+    let (router, _rt, pin) = setup();
+    let res = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/dir")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"dir":"C:\\Windows\\System32"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "absolute path must be rejected");
+}
+
+// v3 2.6: /api/files lists files outside download dir
+// Blocked: safe_name strips dirs but list_files reads download_dir directly.
+// PR2 fixes (already mostly correct, verify).
+#[tokio::test]
+#[ignore]
+async fn blocker_2_6_files_list_escape() {
+    let (router, _rt, pin) = setup();
+    let res = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/files")
+                .header("x-pin", &pin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    // After PR2: verify all files are inside download_dir
+}
+
+// v3 2.9: single-file upload reads entire file into memory (OOM on large files)
+// Blocked: 4GB upload = 4GB RAM. PR3 fixes with streaming.
+#[test]
+#[ignore]
+fn blocker_2_9_upload_full_memory() {
+    // Not directly testable -- PR3 will add a streaming test
+    panic!("PR3 T3.2: add streaming upload test");
+}

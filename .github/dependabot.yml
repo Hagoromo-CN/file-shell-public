@@ -1,0 +1,23 @@
+# dependabot.yml -- automated dependency updates
+version: 2
+updates:
+  # npm dependencies (app/web)
+  - package-ecosystem: npm
+    directory: "/app/web"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  # Cargo dependencies (server)
+  - package-ecosystem: cargo
+    directory: "/server"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  # Cargo dependencies (app/src-tauri)
+  - package-ecosystem: cargo
+    directory: "/app/src-tauri"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
