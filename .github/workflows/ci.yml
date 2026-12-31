@@ -58,6 +58,13 @@ jobs:
       - name: ledger drift
         run: bash scripts/gen-ledger.sh --check
 
+      # R4: end-to-end user-perspective test (8 scenarios)
+      - name: cargo build (for e2e)
+        working-directory: server
+        run: cargo build
+      - name: e2e
+        run: bash tools/e2e.sh --bin server/target/debug/file-shell
+
       # Non-blocking security audits
       - name: cargo audit
         working-directory: server
