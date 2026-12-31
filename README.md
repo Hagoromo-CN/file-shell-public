@@ -1,7 +1,7 @@
 # File Shell 📁
 
-**局域网跨设备文件互传工具** · `v0.20.0` (preview)
-**Cross-Device File Transfer over LAN** · `v0.20.0` (preview)
+**局域网跨设备文件互传工具** · `v0.20.1` (preview)
+**Cross-Device File Transfer over LAN** · `v0.20.1` (preview)
 
 > 前端已迁移至 React + Vite + Tailwind CSS（组件化）。
 
