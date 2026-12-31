@@ -1,10 +1,20 @@
 # Security Policy
 
-## 签名密钥处置
+## 签名密钥轮换通告（2027-01）
 
-旧 keystore（`fileshell.keystore`）曾短暂入库（commit `ea3436a`），视为**已泄漏**。新 keystore 已生成，仅由 CI secret / 本地环境变量注入，不再入库。
+**日期**：2027-01-01
+**原因**：旧 keystore（`fileshell.keystore`）曾入库（commit `ea3436a`），视为已泄漏。
+**影响**：老用户必须卸载旧版后安装新版（签名变更导致无法覆盖安装）。
+**新指纹**：由 `keytool -list -v -keystore .apk-sign/fileshell-2027.keystore` 生成（指纹不入库）。
 
-如曾从旧版本分发 APK：用户需卸载旧版后安装新版（签名变更导致无法覆盖安装）。
+旧 keystore 已于 2027-01 作废。新 keystore（`fileshell-2027.keystore`）仅由 CI secret / 本地环境变量注入，不再入库。
+
+### 历史清理命令（由仓库所有者执行，本仓库不自动执行）
+
+```bash
+git filter-repo --path .apk-sign --path .verify-apk.apk --invert-paths
+# 后果：所有 commit hash 变更；所有 fork 失效；需 force push；协作者需重新 clone
+```
 
 ## 安全边界
 

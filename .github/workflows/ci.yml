@@ -76,7 +76,7 @@ jobs:
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
 
-  # C17: three-platform packaging (artifacts only; release triggered manually by owner)
+  # R7: three-platform packaging (artifacts only; release triggered manually)
   package:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -95,15 +95,27 @@ jobs:
         run: |
           npm ci
           npm run build
+      # R7.1: ubuntu system deps for Tauri
+      - name: install ubuntu deps
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            patchelf build-essential curl wget file libssl-dev libgtk-3-dev \
+            libayatana-appindicator3-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
+      # R7.2: tauri CLI via npm (app/src-tauri/package.json)
+      - name: npm install tauri CLI
+        working-directory: app/src-tauri
+        run: npm install
       - name: tauri build
         working-directory: app/src-tauri
-        run: npx tauri build
+        run: npm run tauri build
       - uses: actions/upload-artifact@v4
         with:
           name: FileShell-${{ matrix.os }}
           path: app/src-tauri/target/release/bundle/
-          if-no-files-found: warn
+          if-no-files-found: error

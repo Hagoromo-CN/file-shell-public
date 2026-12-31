@@ -1,0 +1,11 @@
+{
+  "name": "file-shell-tauri",
+  "version": "0.22.0",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
