@@ -278,8 +278,8 @@ export default function App() {
 
   async function sendChunked(file: File, path: string, requestId: string) {
     const total = Math.ceil(file.size / CHUNK_SIZE)
-    // Generate ONE session ID for all chunks + commit
-    const sessionId = Date.now().toString(36)
+    // Generate ONE session ID for all chunks + commit (hex-only, matches server whitelist)
+    const sessionId = (crypto.randomUUID?.() || Date.now().toString(16)).replace(/-/g, '')
     for (let i = 0; i < total; i++) {
       const blob = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size))
       const form = new FormData()
