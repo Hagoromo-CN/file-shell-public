@@ -1,7 +1,7 @@
 # File Shell 📁
 
-**局域网跨设备文件互传工具** · `v0.16.1` (preview)
-**Cross-Device File Transfer over LAN** · `v0.16.1` (preview)
+**局域网跨设备文件互传工具** · `v0.20.0` (preview)
+**Cross-Device File Transfer over LAN** · `v0.20.0` (preview)
 
 > 前端已迁移至 React + Vite + Tailwind CSS（组件化）。
 
@@ -73,8 +73,9 @@ File Shell 通过自建热点组建微型局域网，使任意两台设备之间
 
 | 机制 | 说明 |
 |---|---|
-| 🔐 PIN 门禁 | 除 `/api/info`、`/api/pin` 引导接口外，全部数据接口要求 `x-pin` 头；缺失或错误返回 403 |
-| 🔒 TLS/SSL 加密 | 外部设备 HTTPS（自签证书，端口+1）；本地 WebView HTTP（127.0.0.1 回环无安全风险） |
+| 🔐 PIN 门禁 | 除 `/api/info`、`/api/pin`、`/api/hotspot`、`/api/logs` 外，全部数据接口要求 `x-pin` 头；CSPRNG 生成、常量时间比较、按 IP 限流（5 次失败锁 60s） |
+| 🔀 路由切分 | localhost HTTP 暴露全部接口（WebView 用）；external 端口仅暴露免鉴权接口，数据端点不在 external 上 |
+| 🔒 下载 token | `/api/download-token` 需 PIN，token 绑定文件名、CSPRNG 生成、5 分钟有效、一次性消费 |
 | ✅ 接收方确认 | 无报备的上传直接 400；commit 前校验确认状态，未确认返回 403 |
 | 🚫 路径穿越防护 | `safe_name()` 剥离目录段 / 过滤非法字符 / Windows 保留名 / NFC 归一化；`resolve_inside()` 第二层词法校验 |
 | 🔏 完整性校验 | SHA-256 发送方计算、服务端复验，损坏文件拒收丢弃 |
@@ -196,7 +197,7 @@ downloads/            接收文件目录（运行时可配置，默认项目内�
 
 ## ⚠️ 已知限制
 
-- 传输走 HTTP（WebView2 兼容）；PIN 门禁控制接入与操作，TLS 加密规划中
+- 传输走 HTTP（WebView2 兼容）；PIN 门禁控制接入与操作，路由切分隔离数据端点
 - 公共 Wi-Fi 的 AP 隔离会阻断互传，需使用自建热点
 - iOS Safari 大文件下载可靠性有限，建议 iOS 设备作为发送端
 - 本项目尚未进行真机跨设备实测（开发中）
@@ -268,8 +269,9 @@ Supported: **Windows · macOS · Linux** (desktop) · **Android · iOS** (browse
 
 | Mechanism | Details |
 |---|---|
-| 🔐 PIN gate | All data endpoints require `x-pin`; wrong or missing → 403. Only `/api/info` & `/api/pin` stay open for onboarding |
-| 🔒 TLS/SSL encryption | Self-signed cert (rcgen), HTTPS-only service, all App-to-App communication over TLS — prevents LAN sniffing |
+| 🔐 PIN gate | All data endpoints require `x-pin`; CSPRNG generation, constant-time compare, per-IP rate limiting (5 fails → 60s lock). Only `/api/info`, `/api/pin`, `/api/hotspot`, `/api/logs` stay open |
+| 🔀 Router split | localhost HTTP exposes all endpoints (WebView); external port exposes only unauthenticated endpoints — data endpoints not on external |
+| 🔒 Download token | `/api/download-token` requires PIN; token bound to filename, CSPRNG, 5-min expiry, one-time use |
 | ✅ Receiver confirmation | Unregistered uploads → 400; commit before confirmation → 403 |
 | 🚫 Path-traversal safe | `safe_name()` strips dirs / filters chars / Windows reserved names / NFC normalize; `resolve_inside()` second lexical check |
 | 🔏 Integrity | SHA-256 computed by sender, re-verified server-side; corrupted files rejected |
