@@ -46,11 +46,18 @@ pub struct ClipboardSend {
     text: String,
 }
 
-/// 接收方：读当前剪贴板文本。
+/// 接收方：读当前剪贴板文本。C9: expires after 24h (mtime check).
 pub async fn get_clipboard() -> Json<serde_json::Value> {
     let mut out = serde_json::json!({ "text": "", "mtime": 0.0 });
-    if let Ok(text) = std::fs::read_to_string(clipboard_file()) {
+    let file = clipboard_file();
+    if let Ok(text) = std::fs::read_to_string(&file) {
         if let Ok(data) = serde_json::from_str::<ClipboardData>(&text) {
+            // C9: expire after 24h -- return empty and delete file
+            let age = crate::now_secs() - data.mtime;
+            if age > 24.0 * 3600.0 {
+                let _ = std::fs::remove_file(&file);
+                return Json(out);
+            }
             out["text"] = serde_json::json!(data.text);
             out["mtime"] = serde_json::json!(data.mtime);
         }

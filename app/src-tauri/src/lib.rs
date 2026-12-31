@@ -95,6 +95,14 @@ fn run_desktop() {
     #[cfg(not(target_os = "android"))]
     std::env::set_var("FILE_SHELL_DIR", &downloads_dir);
 
+    // C10: runtime dir (PIN/logs/uploads/clipboard) -- must NOT be CARGO_MANIFEST_DIR
+    // (compile-time path; read-only when installed to Program Files)
+    #[cfg(not(target_os = "android"))]
+    std::env::set_var("FILE_SHELL_RUNTIME_DIR", &app_data_dir);
+
+    println!("[File Shell] runtime dir: {}", app_data_dir.display());
+    println!("[File Shell] downloads dir: {}", downloads_dir.display());
+
     let port = find_free_port();
 
     // 后端跑在独立 tokio 任务（axum::serve 会阻塞主线程）
