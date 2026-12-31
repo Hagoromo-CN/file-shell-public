@@ -8,7 +8,9 @@ export default defineConfig({
   base: '/static/',
   build: {
     outDir: '../../server/static',
-    emptyOutDir: true,
+    // N5: emptyOutDir: false -- preserve server/static/.gitkeep (tracked file)
+    // include_dir! needs the directory to exist; .gitkeep ensures it's in git
+    emptyOutDir: false,
     assetsDir: '.',
     rollupOptions: {
       output: {
