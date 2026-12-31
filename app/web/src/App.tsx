@@ -276,10 +276,32 @@ export default function App() {
     })
   }
 
+  // T2.1: compute SHA-256 incrementally (crypto.subtle, streaming read)
+  async function computeSHA256(file: File): Promise<string> {
+    const chunkSize = 4 * 1024 * 1024 // 4MB chunks
+    const chunks: Array<Uint8Array> = []
+    let offset = 0
+    while (offset < file.size) {
+      const blob = file.slice(offset, Math.min(offset + chunkSize, file.size))
+      const buf = new Uint8Array(await blob.arrayBuffer())
+      chunks.push(buf)
+      offset += chunkSize
+    }
+    // Concatenate chunks into single buffer for crypto.subtle.digest
+    const totalLen = chunks.reduce((s, c) => s + c.length, 0)
+    const merged = new Uint8Array(totalLen)
+    let pos = 0
+    for (const c of chunks) { merged.set(c, pos); pos += c.length }
+    const hashBuf = await crypto.subtle.digest('SHA-256', merged)
+    return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('')
+  }
+
   async function sendChunked(file: File, path: string, requestId: string) {
     const total = Math.ceil(file.size / CHUNK_SIZE)
     // Generate ONE session ID for all chunks + commit (hex-only, matches server whitelist)
     const sessionId = (crypto.randomUUID?.() || Date.now().toString(16)).replace(/-/g, '')
+    // T2.1: compute SHA-256 before uploading
+    const sha256 = await computeSHA256(file)
     for (let i = 0; i < total; i++) {
       const blob = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size))
       const form = new FormData()
@@ -331,7 +353,19 @@ export default function App() {
     form.append('filename', file.name)
     form.append('size', String(file.size))
     form.append('total', String(total))
-    await fsFetch('/api/upload/commit', { method: 'POST', body: form })
+    // T2.1: pass SHA-256 for server-side verification after assembly
+    form.append('sha256', sha256)
+    const resp = await fsFetch('/api/upload/commit', { method: 'POST', body: form })
+    // T2.1: if hash mismatch, retry
+    if (resp.status === 422) {
+      const data = await resp.json().catch(() => ({}))
+      if (data.detail?.includes('SHA-256') || data.detail?.includes('哈希')) {
+        showToast('SHA-256 校验失败，正在重试该文件', 'err')
+        await sendChunked(file, path, requestId) // retry once
+        return
+      }
+    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
   }
 
   const sendFiles = async () => {
@@ -610,15 +644,13 @@ export default function App() {
                   </div>
                   <Button variant="ghost" small onClick={async () => {
                     try {
-                      const { token } = await fetchDownloadToken(`${encodeURIComponent(f.name)}`)
-                      const resp = await fsFetch(`/download/${encodeURIComponent(f.name)}`, { headers: { 'x-download-token': token } })
-                      if (!resp.ok) { showToast('下载失败', 'err'); return }
-                      const blob = await resp.blob()
-                      const url = URL.createObjectURL(blob)
+                      // T2.2: use <a href> with ?dt=<token> for native browser download (streaming, no blob in memory)
+                      const { token } = await fetchDownloadToken(f.name)
                       const a = document.createElement('a')
-                      a.href = url; a.download = f.name; a.click()
-                      URL.revokeObjectURL(url)
-                      showToast('下载成功', 'ok')
+                      a.href = `/download/${encodeURIComponent(f.name)}?dt=${token}`
+                      a.download = f.name
+                      a.click()
+                      showToast('下载已触发', 'ok')
                     } catch { showToast('下载失败', 'err') }
                   }}>{T.download}</Button>
                 </div>

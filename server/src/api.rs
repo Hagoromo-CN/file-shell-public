@@ -292,13 +292,14 @@ pub fn parse_range(header: &str, file_size: u64) -> Option<(u64, u64)> {
     Some((start, end.min(file_size - 1)))
 }
 
-/// Download file, supports Range for resume.
+/// Download file, supports Range for resume. T2.2: accepts ?dt=<token> query param.
 pub async fn download(
     State(_state): State<AppState>,
     UrlPath(filename): UrlPath<String>,
     headers_req: HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    // T3.1: manual auth -- accept either PIN (x-pin) or download token (x-download-token)
+    // T2.2: manual auth -- accept PIN (x-pin header), download token (x-download-token header), or ?dt=<token> query
     let pin = crate::SERVER_PIN.lock().unwrap().clone().unwrap_or_default();
     let provided_pin = headers_req
         .get("x-pin")
@@ -308,11 +309,14 @@ pub async fn download(
         .get("x-download-token")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
+    // T2.2: also accept ?dt=<token> query param (for <a href> native download)
+    let query_token = params.get("dt").cloned().unwrap_or_default();
     let authed = if !pin.is_empty() && provided_pin == pin {
         true
     } else {
         // Token is one-time use and bound to filename
-        match crate::validate_download_token(token) {
+        let effective_token = if token.is_empty() { &query_token } else { token };
+        match crate::validate_download_token(effective_token) {
             Some(bound_name) => bound_name == filename,
             None => false,
         }

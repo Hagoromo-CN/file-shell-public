@@ -351,7 +351,7 @@ pub async fn upload_commit(
     multipart: Multipart,
 ) -> Result<Json<CommitResp>, Response> {
     let form = parse_commit_form(multipart).await?;
-    let CommitForm { session, filename, size, total } = form;
+    let CommitForm { session, filename, size, total, sha256 } = form;
 
     let sdir = session_dir(&session)?;
     if !sdir.is_dir() {
@@ -424,6 +424,32 @@ pub async fn upload_commit(
     }
     drop(out);
 
+    // T2.1: SHA-256 verification after assembly
+    if let Some(expected_sha) = &sha256 {
+        let actual = {
+            use sha2::{Digest, Sha256};
+            let mut hasher = Sha256::new();
+            let mut f = std::fs::File::open(&target).map_err(|e| {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("打开目标文件失败：{e}"))
+            })?;
+            let mut buf = vec![0u8; CHUNK];
+            loop {
+                let read = std::io::Read::read(&mut f, &mut buf).map_err(|e| {
+                    api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读目标文件失败：{e}"))
+                })?;
+                if read == 0 { break; }
+                hasher.update(&buf[..read]);
+            }
+            hasher.finalize().to_vec()
+        };
+        let actual_hex: String = actual.iter().map(|b| format!("{:02x}", b)).collect();
+        if actual_hex != *expected_sha {
+            // Delete the bad file, keep session for retry
+            let _ = std::fs::remove_file(&target);
+            return Err(api_error(StatusCode::UNPROCESSABLE_ENTITY, "SHA-256 校验失败"));
+        }
+    }
+
     // 拼接完成，清掉会话目录（别让 .uploads 越攒越多）
     let _ = std::fs::remove_dir_all(&sdir);
     // 从报备清单里摘掉这个会话（清单等其他文件确认时收尾）
@@ -450,6 +476,7 @@ async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Respo
     let mut filename = None;
     let mut size = None;
     let mut total = None;
+    let mut sha256 = None;
     while let Some(field) = multipart.next_field().await.map_err(|e| {
         api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}"))
     })? {
@@ -470,6 +497,7 @@ async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Respo
                     api_error(StatusCode::BAD_REQUEST, "total 不合法")
                 })?);
             }
+            "sha256" => sha256 = Some(text),
             _ => {}
         }
     }
@@ -478,6 +506,7 @@ async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Respo
         filename: filename.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 filename"))?,
         size: size.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 size"))?,
         total: total.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 total"))?,
+        sha256,
     })
 }
 
@@ -487,6 +516,8 @@ struct CommitForm {
     filename: String,
     size: u64,
     total: u32,
+    /// T2.1: SHA-256 of the full file (for post-assembly verification)
+    sha256: Option<String>,
 }
 
 // ---------------------------------------------------------------- 下载流
