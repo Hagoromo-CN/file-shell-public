@@ -14,13 +14,10 @@ use file_shell::load_or_create_pin;
 use tower::ServiceExt;
 use tempfile::TempDir;
 
-/// Serialize all tests via a global mutex (SERVER_PIN/DOWNLOAD_DIR are singletons).
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+// C3: serial lock via common
 #[tokio::test]
 async fn smoke_pin_auth() {
     let _g = serial();
-    let _guard = SERIAL.lock().unwrap();
 
     // Temp runtime dir -- build_router writes pin/logs/uploads here
     let runtime = TempDir::new().unwrap();
@@ -50,4 +47,93 @@ async fn smoke_pin_auth() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK, "correct PIN must be 200");
+}
+
+// C4: manifest sha256 mismatch -> confirm returns ok:false, zero files land
+#[tokio::test]
+async fn single_file_hash_mismatch_rolls_back() {
+    let _g = serial();
+    let runtime = TempDir::new().unwrap();
+    std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
+    std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
+
+    let router = test_router();
+    let pin = load_or_create_pin();
+
+    // 1. Register manifest with sha256 = all zeros
+    let manifest = serde_json::json!({
+        "files": [{"name": "hello.txt", "size": 5, "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}]
+    });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/request")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let request_id: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let request_id = request_id["request_id"].as_str().unwrap().to_string();
+
+    // 2. Upload file via /api/upload (single-shot path)
+    let form = format!(
+        "--b\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"files\"; filename=\"hello.txt\"\r\n\r\nhello\r\n--b--\r\n",
+        request_id
+    );
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "upload must stage file");
+
+    // 3. Confirm accept -> server re-verifies sha256, mismatch -> ok:false
+    let confirm = serde_json::json!({ "request_id": request_id, "accept": true });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/confirm")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(confirm.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["ok"], false, "hash mismatch must return ok:false");
+    assert!(v["corrupted"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
+        "must report corrupted files");
+
+    // 4. downloads must be empty (zero landing)
+    let dl = std::env::var("FILE_SHELL_DIR").unwrap();
+    let entries = std::fs::read_dir(&dl).unwrap();
+    assert_eq!(entries.count(), 0, "downloads must be empty after rollback");
+}
+
+// C7: log channel capacity is bounded (4096)
+#[test]
+fn log_queue_is_bounded() {
+    // C7: assert channel capacity is Some(4096), not unbounded
+    let cap = file_shell::logger::channel_capacity();
+    assert_eq!(cap, Some(4096), "log channel must be bounded at 4096, got {:?}", cap);
 }

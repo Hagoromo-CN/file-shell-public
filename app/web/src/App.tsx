@@ -347,7 +347,7 @@ export default function App() {
     })
   }
 
-  async function sendChunked(file: File, path: string, requestId: string) {
+  async function sendChunked(file: File, path: string, requestId: string, attempt = 0) {
     const total = Math.ceil(file.size / CHUNK_SIZE)
     // Generate ONE session ID for all chunks + commit (hex-only, matches server whitelist)
     const sessionId = (crypto.randomUUID?.() || Date.now().toString(16)).replace(/-/g, '')
@@ -408,12 +408,13 @@ export default function App() {
     // T2.1: pass SHA-256 for server-side verification after assembly
     form.append('sha256', sha256)
     const resp = await fsFetch('/api/upload/commit', { method: 'POST', body: form })
-    // T2.1: if hash mismatch, retry
+    // C5: if hash mismatch, retry up to 2 times then abort
     if (resp.status === 422) {
       const data = await resp.json().catch(() => ({}))
       if (data.detail?.includes('SHA-256') || data.detail?.includes('哈希')) {
-        showToast('SHA-256 校验失败，正在重试该文件', 'err')
-        await sendChunked(file, path, requestId) // retry once
+        if (attempt >= 2) throw new Error('SHA-256 连续 3 次不符，已中止')
+        showToast(`校验失败，重试 ${attempt + 1}/2`, 'err')
+        await sendChunked(file, path, requestId, attempt + 1)
         return
       }
     }
@@ -439,7 +440,15 @@ export default function App() {
     setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
 
     try {
-      const manifest = queue.map(e => ({ name: e.file.name, size: e.file.size, path: e.path || undefined }))
+      // C4: manifest includes sha256 for every file (server verifies on confirm)
+      const manifest = await Promise.all(
+        queue.map(async e => ({
+          name: e.file.name,
+          size: e.file.size,
+          path: e.path || undefined,
+          sha256: await computeSHA256(e.file),
+        }))
+      )
       const requestId = await requestUpload(manifest)
       selfRequestIds.current.add(requestId)
 
