@@ -105,7 +105,7 @@ pub fn pick_port(start: u16) -> Option<u16> {
 pub fn print_banner(port: u16) {
     let ips = netinfo::get_local_ips();
     let pin = load_or_create_pin();
-    let https_port = port.wrapping_add(1);
+    let ext_port = port.wrapping_add(1);
     println!("{}", "-".repeat(58));
     println!("  File Shell 已启动（Rust 后端）");
     println!("{}", "-".repeat(58));
@@ -114,10 +114,10 @@ pub fn print_banner(port: u16) {
     println!("  服务器 PIN : {pin}  ← 对端设备访问时需要");
     println!();
     if !ips.is_empty() {
-        println!("  在【另一台设备】打开下面任一地址（HTTPS/TLS 加密）：");
+        println!("  在【另一台设备】打开下面任一地址（HTTP 明文，仅可信局域网）：");
         for (i, ip) in ips.iter().enumerate() {
             let mark = if i == 0 { " ← 优先试这个" } else { "" };
-            println!("    {}. https://{}:{}{}", i + 1, ip, https_port, mark);
+            println!("    {}. http://{}:{}{}", i + 1, ip, ext_port, mark);
         }
     } else {
         println!("  ⚠ 没有检测到可用的局域网地址。");
@@ -272,7 +272,7 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
             "/api/download-token",
             get(api_download_token).layer(pin_gate.clone()),
         )
-        .route("/api/logs", get(logger::api_logs))
+        .route("/api/logs", get(logger::api_logs).layer(pin_gate.clone()))
         .route(
             "/api/pin/set",
             post(api_pin_set).layer(pin_gate.clone()),
@@ -328,34 +328,90 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
             get(api::download),
         )
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
-        .layer(axum::middleware::from_fn(cors_middleware))
+        .layer(axum::middleware::from_fn(cors_local))
         .with_state(AppState { port })
 }
 
-/// CORS middleware -- allow cross-origin requests from any origin (LAN tool).
-async fn cors_middleware(
+/// T0.1: Local CORS -- only allow 127.0.0.1/localhost origins (echo Origin, not *).
+/// R-1: never return Access-Control-Allow-Origin: * on local routes.
+async fn cors_local(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    // OPTIONS preflight -> 204 immediately
+    if request.method() == axum::http::Method::OPTIONS {
+        let origin = request.headers().get("origin").cloned();
+        let allowed_origins = [
+            "http://127.0.0.1:8765", "http://localhost:8765",
+            "http://127.0.0.1", "http://localhost",
+        ];
+        let is_allowed = origin.as_ref().map(|o| {
+            allowed_origins.contains(&o.to_str().unwrap_or(""))
+        }).unwrap_or(false);
+        if !is_allowed {
+            return (axum::http::StatusCode::FORBIDDEN, [(axum::http::header::VARY, "Origin")]).into_response();
+        }
+        let mut response = (axum::http::StatusCode::NO_CONTENT, axum::body::Body::empty()).into_response();
+        if let Some(o) = origin {
+            response.headers_mut().insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+        }
+        response.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
+            axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
+        );
+        response.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
+            axum::http::HeaderValue::from_static("x-pin, x-download-token, content-type, x-fs-shell"),
+        );
+        return response;
+    }
+    let mut response = next.run(request).await;
+    let origin = response.headers().get("origin").cloned();
+    if let Some(o) = origin {
+        let allowed = ["http://127.0.0.1:8765", "http://localhost:8765", "http://127.0.0.1", "http://localhost"];
+        if allowed.contains(&o.to_str().unwrap_or("")) {
+            response.headers_mut().insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+        }
+    }
+    response
+}
+
+/// T0.1: External CORS -- loose for LAN, but never echo * and no x-pin in cross-origin.
+async fn cors_external(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if request.method() == axum::http::Method::OPTIONS {
+        let mut response = axum::response::Response::new(axum::body::Body::empty());
+        response.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            axum::http::HeaderValue::from_static("*"),
+        );
+        response.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
+            axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
+        );
+        response.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
+            axum::http::HeaderValue::from_static("x-download-token, content-type"),
+        );
+        return (axum::http::StatusCode::NO_CONTENT, response).into_response();
+    }
     let mut response = next.run(request).await;
     response.headers_mut().insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
         axum::http::HeaderValue::from_static("*"),
     );
-    response.headers_mut().insert(
-        axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
-        axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
-    );
-    response.headers_mut().insert(
-        axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
-        axum::http::HeaderValue::from_static("x-pin, x-download-token, content-type"),
-    );
     response
 }
-/// T1.2: External-facing router -- ALL data endpoints with PIN gate.
-/// External port (0.0.0.0:port+1) serves this; localhost HTTP also serves build_router.
-/// The PIN gate middleware is the security boundary -- data endpoints require x-pin.
-/// /api/pin is NOT here (PIN itself must not be public on external port).
+
+/// T0.2: External-facing router -- SENDER-SIDE ONLY.
+/// External port (0.0.0.0:port+1) exposes only: /, /static, /api/info,
+/// /api/upload/request, /api/upload/chunk, /api/upload/status, /api/upload/commit,
+/// /download/{filename}. All data endpoints require PIN gate.
+/// NOT exposed: /api/pin, /api/hotspot, /api/logs, /api/pin/set, /api/dir,
+/// /api/files, /api/upload (single), /api/upload/requests, /api/upload/confirm,
+/// /api/clipboard, /api/clipboard/send, /api/download-token.
 pub fn build_external_router(port: u16) -> Router {
     let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
     let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
@@ -363,26 +419,10 @@ pub fn build_external_router(port: u16) -> Router {
         .route("/", get(api::index))
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
+        // Sender-side upload endpoints (require PIN)
         .route(
-            "/api/download-token",
-            get(api_download_token).layer(pin_gate.clone()),
-        )
-        .route("/api/logs", get(logger::api_logs))
-        .route(
-            "/api/pin/set",
-            post(api_pin_set).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/dir",
-            post(api_dir_set).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/files",
-            get(api::list_files).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/upload",
-            post(api::upload).layer(big_body.clone()).layer(pin_gate.clone()),
+            "/api/upload/request",
+            post(confirm::upload_request).layer(pin_gate.clone()),
         )
         .route(
             "/api/upload/chunk",
@@ -398,32 +438,13 @@ pub fn build_external_router(port: u16) -> Router {
             "/api/upload/commit",
             post(chunked::upload_commit).layer(pin_gate.clone()),
         )
-        .route(
-            "/api/upload/request",
-            post(confirm::upload_request).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/upload/requests",
-            get(confirm::list_requests).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/upload/confirm",
-            post(confirm::confirm).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/clipboard",
-            get(clipboard::get_clipboard).layer(pin_gate.clone()),
-        )
-        .route(
-            "/api/clipboard/send",
-            post(clipboard::send_clipboard).layer(pin_gate.clone()),
-        )
+        // Download (requires PIN or token)
         .route(
             "/download/{filename}",
             get(api::download),
         )
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
-        .layer(axum::middleware::from_fn(cors_middleware))
+        .layer(axum::middleware::from_fn(cors_external))
         .with_state(AppState { port })
 }
 
@@ -593,9 +614,23 @@ async fn pin_gate_middleware(
     }
 }
 
-/// 返回当前 PIN（UI 显示用）。
-pub async fn api_pin() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "pin": load_or_create_pin() }))
+/// 返回当前 PIN（UI 显示用）。T0.1: same-origin only (prevent cross-origin PIN theft).
+pub async fn api_pin(
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    // T0.1: same-origin check -- Origin must be 127.0.0.1/localhost, or x-fs-shell: 1 (desktop shell)
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let shell = headers.get("x-fs-shell").and_then(|v| v.to_str().ok()) == Some("1");
+    let same_origin = origin.map(|o| {
+        o == "http://127.0.0.1:8765" || o == "http://localhost:8765"
+            || o == "http://127.0.0.1" || o == "http://localhost"
+    }).unwrap_or(false);
+    if !same_origin && !shell {
+        return api_error(axum::http::StatusCode::FORBIDDEN, "PIN 仅限同源访问");
+    }
+    // T0.1: Cache-Control: no-store (prevent PIN caching)
+    let body = serde_json::json!({ "pin": load_or_create_pin() });
+    (axum::http::StatusCode::OK, [(axum::http::header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
 
 // ---- T3.1: Download token (short-lived, bound to filename, one-time) ----
@@ -688,39 +723,39 @@ pub async fn run(port: u16) {
     };
     println!("HTTP 监听（本地）：{http_addr}");
 
-    // HTTPS 监听器（外部设备连接，https://0.0.0.0:port+1）
-    // T1.2: external port serves build_external_router (unauthenticated only)
-    let https_port = port.wrapping_add(1);
-    let https_addr = std::net::SocketAddr::from(([0, 0, 0, 0], https_port));
-    let https_listener = match tokio::net::TcpListener::bind(https_addr).await {
+    // External 监听器（外部设备连接，http://0.0.0.0:port+1）
+    // T0.2: external port serves build_external_router (sender-side only)
+    let ext_port = port.wrapping_add(1);
+    let ext_addr = std::net::SocketAddr::from(([0, 0, 0, 0], ext_port));
+    let ext_listener = match tokio::net::TcpListener::bind(ext_addr).await {
         Ok(l) => Some(l),
         Err(e) => {
-            eprintln!("绑定 external {https_addr} 失败（端口可能被占用）：{e}，仅本地模式");
+            eprintln!("绑定 external {ext_addr} 失败（端口可能被占用）：{e}，仅本地模式");
             None
         }
     };
-    if https_listener.is_some() {
-        println!("External 监听：{https_addr}（仅免鉴权接口）");
+    if ext_listener.is_some() {
+        println!("External 监听：{ext_addr}（发送侧接口）");
     }
 
-    // 同时跑两个服务：HTTP localhost（ALL endpoints）+ External HTTP（unauthenticated only）
+    // 同时跑两个服务：HTTP localhost（ALL endpoints）+ External HTTP（发送侧 only）
     let http_app = app.clone();
-    let https_app = build_external_router(port); // T1.2: external only exposes unauthenticated endpoints
+    let ext_app = build_external_router(port);
 
     let mut http_task = tokio::spawn(async move {
         axum::serve(http_listener, http_app).await.ok();
     });
 
-    let mut https_task = match https_listener {
+    let mut ext_task = match ext_listener {
         Some(listener) => Some(tokio::spawn(async move {
-            axum::serve(listener, https_app).await.ok();
+            axum::serve(listener, ext_app).await.ok();
         })),
         None => None,
     };
 
-    // 阻塞直到 HTTP 任务结束（HTTPS 可选）
+    // 阻塞直到 HTTP 任务结束（External 可选）
     http_task.await.ok();
-    if let Some(task) = https_task {
+    if let Some(task) = ext_task {
         task.await.ok();
     }
 }

@@ -197,7 +197,8 @@ downloads/            接收文件目录（运行时可配置，默认项目内�
 
 ## ⚠️ 已知限制
 
-- 传输走 HTTP（WebView2 兼容）；PIN 门禁控制接入与操作，路由切分隔离数据端点
+- 传输为明文 HTTP，PIN 与文件内容可被同网段嗅探；仅在可信局域网使用
+- 路由切分：localhost 暴露全部接口（WebView 用）；external 端口仅暴露发送侧接口（/api/info、/api/upload/*、/download/*），数据端点需 PIN 门禁
 - 公共 Wi-Fi 的 AP 隔离会阻断互传，需使用自建热点
 - iOS Safari 大文件下载可靠性有限，建议 iOS 设备作为发送端
 - 本项目尚未进行真机跨设备实测（开发中）
