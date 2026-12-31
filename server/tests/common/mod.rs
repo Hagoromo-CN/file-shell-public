@@ -1,14 +1,36 @@
 // common/mod.rs -- test helpers: thin wrapper around file_shell::build_router
 //
-// T1.2 will split the Router and change its signature; at that point only
-// this wrapper needs updating, not every test file.
+// C3: unified serialization via common::serial() + common::with_env()
+// Guard lives in common (single source), not scattered across test files.
 
 use file_shell::build_router;
 use axum::Router;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use tempfile::TempDir;
+
+/// Global serial lock -- all tests share one mutex to avoid env var races.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+/// Acquire the serial lock. Uses into_inner() to recover from poisoning
+/// (one test panicking shouldn't kill all subsequent tests).
+pub fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Run a test body with env vars set + serial lock held for the entire body.
+/// C3: guard lives for the whole test body, not just setup().
+pub fn with_env<T>(f: impl FnOnce(Router, TempDir, String) -> T) -> T {
+    let _g = serial();
+    let runtime = TempDir::new().unwrap();
+    std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
+    std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
+    let router = build_router(0);
+    let pin = file_shell::load_or_create_pin();
+    f(router, runtime, pin)
+}
 
 /// Build a test router with PIN gate enabled.
-/// The router internally calls load_or_create_pin() which writes to
-/// <runtime>/.server-state/pin -- tests must set FILE_SHELL_RUNTIME_DIR first.
 pub fn test_router() -> Router {
     build_router(0)
 }

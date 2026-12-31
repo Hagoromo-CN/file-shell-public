@@ -66,6 +66,10 @@ app/src-tauri/installer/
 .npm-helpers/
 .app-data/
 
+# ---- C1: Android signing material (keystore NEVER in git) ----
+.apk-sign/*
+!.apk-sign/README.md
+
 # ---- 测试文件 ----
 selftest-test.bin
 .test-srv-out.log

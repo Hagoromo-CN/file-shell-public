@@ -1,6 +1,7 @@
 // cors.rs -- T0.1: CORS must not leak PIN to cross-origin, OPTIONS must 204
 //
 // R-1: never return Access-Control-Allow-Origin: * on local routes.
+// C3: use common::serial() for mutex lock
 
 #![cfg(test)]
 
@@ -8,18 +9,17 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::test_router;
+use common::{test_router, serial};
 use tower::ServiceExt;
-use tempfile::TempDir;
 
 #[tokio::test]
 async fn cors_cross_origin_pin_forbidden() {
-    let runtime = TempDir::new().unwrap();
+    let _g = serial();
+    let runtime = tempfile::TempDir::new().unwrap();
     std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
     std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
     let router = test_router();
 
-    // Cross-origin request to /api/pin -> 403, no ACAO header
     let res = router
         .clone()
         .oneshot(
@@ -40,12 +40,12 @@ async fn cors_cross_origin_pin_forbidden() {
 
 #[tokio::test]
 async fn cors_same_origin_pin_allowed() {
-    let runtime = TempDir::new().unwrap();
+    let _g = serial();
+    let runtime = tempfile::TempDir::new().unwrap();
     std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
     std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
     let router = test_router();
 
-    // Same-origin request to /api/pin -> 200
     let res = router
         .clone()
         .oneshot(
@@ -62,12 +62,12 @@ async fn cors_same_origin_pin_allowed() {
 
 #[tokio::test]
 async fn cors_options_preflight_204() {
-    let runtime = TempDir::new().unwrap();
+    let _g = serial();
+    let runtime = tempfile::TempDir::new().unwrap();
     std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
     std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
     let router = test_router();
 
-    // OPTIONS preflight -> 204 (not 405)
     let res = router
         .clone()
         .oneshot(

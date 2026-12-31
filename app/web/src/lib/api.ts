@@ -9,6 +9,12 @@ export function getBaseUrl(): string { return _baseUrl }
 /** Get effective base URL */
 function base(): string { return _baseUrl || '' }
 
+// C2: external mode = receiver connected to server's external port (8766)
+// _baseUrl empty = local/Tauri embedded; non-empty = connecting to peer server
+export function isExternalMode(): boolean {
+  return !!_baseUrl && _baseUrl.length > 0
+}
+
 /** Read PIN from sessionStorage */
 export function currentPin(): string {
   try { return sessionStorage.getItem('fs_pin') || '' } catch { return '' }

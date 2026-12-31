@@ -6,7 +6,7 @@ import { SpeedGauge } from './components/SpeedGauge'
 import {
   fetchInfo, fetchPin, fetchFiles, fetchPending, confirmRequest,
   requestUpload, setPin, setDir, fetchLogs, sendClipboard, fetchClipboard,
-  currentPin, fsFetch, setBaseUrl, fetchDownloadToken, fetchDirList, getClientId,
+  currentPin, fsFetch, setBaseUrl, fetchDownloadToken, fetchDirList, getClientId, isExternalMode,
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
@@ -248,6 +248,46 @@ export default function App() {
   }
 
   // ---- Send functions (function declarations, hoisted) ----
+
+  // C2: send as single chunk via /api/upload/chunk + /api/upload/commit
+  // Used for external mode (port 8766) where /api/upload is not available
+  async function sendAsOneChunk(file: File, path: string, requestId: string): Promise<void> {
+    const total = 1
+    const sessionId = (crypto.randomUUID?.() || Date.now().toString(16)).replace(/-/g, '')
+    const sha256 = await computeSHA256(file)
+    const blob = file.slice(0, file.size)
+    const form = new FormData()
+    form.append('session', sessionId)
+    form.append('request', requestId)
+    form.append('filename', file.name)
+    form.append('path', path || '')
+    form.append('size', String(file.size))
+    form.append('index', '0')
+    form.append('total', String(total))
+    form.append('chunk', blob, `${file.name}.part0`)
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', '/api/upload/chunk')
+      xhr.setRequestHeader('x-pin', currentPin())
+      xhr.setRequestHeader('x-fs-client', getClientId())
+      xhr.addEventListener('load', () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve()
+        else reject(new Error(`HTTP ${xhr.status}`))
+      })
+      xhr.addEventListener('error', () => reject(new Error('网络错误')))
+      xhr.send(form)
+    })
+    // commit
+    const commitForm = new FormData()
+    commitForm.append('session', sessionId)
+    commitForm.append('filename', file.name)
+    commitForm.append('size', String(file.size))
+    commitForm.append('total', String(total))
+    commitForm.append('sha256', sha256)
+    const resp = await fsFetch('/api/upload/commit', { method: 'POST', body: commitForm })
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  }
+
   function sendSingle(file: File, path: string, requestId: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const form = new FormData()
@@ -274,7 +314,15 @@ export default function App() {
           setProgress((e.loaded / e.total) * 100)
         }
       })
-      xhr.addEventListener('load', () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`HTTP ${xhr.status}`)) })
+      xhr.addEventListener('load', () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve()
+        else if (xhr.status === 404 && isExternalMode()) {
+          // C2: fallback -- external mode doesn't have /api/upload, use chunk path
+          console.warn('[fs] /api/upload 404 in external mode, falling back to sendAsOneChunk')
+          sendAsOneChunk(file, path, requestId).then(resolve).catch(reject)
+        }
+        else reject(new Error(`HTTP ${xhr.status}`))
+      })
       xhr.addEventListener('error', () => reject(new Error('网络错误')))
       xhr.send(form)
     })
@@ -396,7 +444,10 @@ export default function App() {
       selfRequestIds.current.add(requestId)
 
       for (const entry of queue) {
-        if (entry.file.size >= CHUNK_THRESHOLD) {
+        // C2: three-way branch -- external mode always uses chunk path
+        if (isExternalMode()) {
+          await sendAsOneChunk(entry.file, entry.path, requestId)
+        } else if (entry.file.size >= CHUNK_THRESHOLD) {
           await sendChunked(entry.file, entry.path, requestId)
         } else {
           await sendSingle(entry.file, entry.path, requestId)
