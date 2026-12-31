@@ -129,6 +129,8 @@ export default function App() {
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [logLines, setLogLines] = useState<string[]>([])
   const [logTime, setLogTime] = useState('')
+  // C11: connection state -- netDown = 2+ consecutive poll failures
+  const [netDown, setNetDown] = useState(false)
 
   // 目录编辑器
   const [dirEditor, setDirEditor] = useState(false)
@@ -159,22 +161,37 @@ export default function App() {
     fetchPin().then(p => { setDisplayPin(p); setPinState(p) }).catch(() => {})
   }, [])
 
-  // ---- 轮询 ----
+  // ---- 轮询（C13: merged single heartbeat; C11: failure counting）----
   useEffect(() => {
     if (role !== 'server' && role !== 'receiver') return
     const timers: ReturnType<typeof setInterval>[] = []
+    let consecutiveFailures = 0
     const load = async () => {
-      try { setInfo(await fetchInfo()) } catch {}
-      try { setFiles((await fetchFiles()).files) } catch {}
       try {
-        const data = await fetchPending()
-        const filtered = data.requests.filter(r => !selfRequestIds.current.has(r.id))
+        // C13: single heartbeat -- Promise.all of all polls
+        const [info, filesData, pendingData, clip] = await Promise.all([
+          fetchInfo(),
+          fetchFiles(),
+          fetchPending(),
+          fetchClipboard(),
+        ])
+        setInfo(info)
+        setFiles(filesData.files)
+        const filtered = pendingData.requests.filter(r => !selfRequestIds.current.has(r.id))
         setPending(filtered.length ? filtered[filtered.length - 1] : null)
-      } catch {}
-      try {
-        const clip = await fetchClipboard()
         if (clip.text && clip.mtime !== 0) setClipIncoming(clip.text)
-      } catch {}
+        // C11: recovered -- clear netDown + toast once
+        if (consecutiveFailures >= 2) {
+          setNetDown(false)
+          showToast('已恢复连接', 'ok')
+        }
+        consecutiveFailures = 0
+      } catch (e) {
+        // C11: count failures, warn (no silent catch)
+        console.warn('[fs] poll failed', e)
+        consecutiveFailures += 1
+        if (consecutiveFailures >= 2) setNetDown(true)
+      }
     }
     load()
     timers.push(setInterval(load, 5000))
@@ -462,14 +479,17 @@ export default function App() {
           await sendSingle(entry.file, entry.path, requestId)
         }
       }
+      // C12: clear queue ONLY on success (failure keeps queue for retry)
+      setQueue([])
       setStatusText(`✅ 已发送 ${queue.length} 个文件，等待对方确认`)
       showToast(T.filesSent(queue.length), 'ok')
     } catch (e: any) {
-      setStatusText(`❌ 发送失败：${e.message}`)
+      // C12: failure -- keep queue, show retry button
+      setStatusText(`❌ 发送失败：${e.message}（队列已保留，可重试）`)
       showToast(T.sendingFail(e.message), 'err')
+    } finally {
+      setSending(false)
     }
-    setSending(false)
-    setQueue([])
   }
 
   // ---- 接收确认 ----
@@ -479,7 +499,10 @@ export default function App() {
       const data = await confirmRequest(pending.id, accept)
       if (data.ok) {
         setPending(null)
-        if (accept) showToast(`已接收 ${data.landed?.length || 0} 个文件`, 'ok')
+        // C14: landed count -- confirm response for single-shot; for chunked
+        // sessions files land via commit, so fall back to manifest file count
+        const landedCount = data.landed?.length || pending.files.length
+        if (accept) showToast(`已接收 ${landedCount} 个文件`, 'ok')
         else showToast('已拒绝', 'warn')
       }
     } catch { showToast('确认失败', 'err') }
@@ -527,8 +550,9 @@ export default function App() {
               </span>
             </div>
             <div className="flex items-center gap-2 mt-0.5">
-              <span className={`inline-block w-2 h-2 rounded-full ${connected ? 'bg-ok' : 'bg-err'}`} />
+              <span className={`inline-block w-2 h-2 rounded-full ${netDown ? 'bg-err' : 'bg-ok'}`} />
               <p className="text-xs text-muted">{info ? `${info.hostname} · ${info.port}` : '...'}</p>
+              {netDown && <p className="text-xs text-err">{T.netErr}</p>}
             </div>
           </div>
         </div>
@@ -579,8 +603,8 @@ export default function App() {
             )}
             {/* 连接状态 */}
             <div className="flex items-center gap-2 mb-3">
-              <span className={`inline-block w-2 h-2 rounded-full ${connected ? 'bg-ok' : 'bg-err'}`} />
-              <span className="text-xs text-muted">{connected ? (role === 'server' ? '服务器已就绪，等待对端连接' : '已连接到服务器') : '未连接'}</span>
+              <span className={`inline-block w-2 h-2 rounded-full ${netDown ? 'bg-err' : 'bg-ok'}`} />
+              <span className="text-xs text-muted">{netDown ? T.netErr : (role === 'server' ? '服务器已就绪，等待对端连接' : '已连接到服务器')}</span>
             </div>
             <p className="text-xs text-muted mb-3">{role === 'server' ? T.addressHint : T.addrHintReceiver}</p>
             {info.urls.length === 0 ? (

@@ -81,6 +81,47 @@ pub fn sweep_stale_sessions() {
     }
 }
 
+/// C8: sweep staging dirs older than 24h (runtime/staging/<id>)
+/// Also cleans legacy .staging-* leftovers in downloads (one-time compat)
+pub fn sweep_staging() {
+    let now = std::time::SystemTime::now();
+    let ttl = std::time::Duration::from_secs(24 * 3600);
+
+    // New location: runtime/staging/<id>
+    let staging_root = runtime_dir().join("staging");
+    if staging_root.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&staging_root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                if let Ok(meta) = entry.metadata() {
+                    if let Ok(mtime) = meta.modified() {
+                        if now.duration_since(mtime).map(|age| age > ttl).unwrap_or(false) {
+                            let _ = std::fs::remove_dir_all(&path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Legacy location: downloads/.staging-<id> (one-time cleanup)
+    if let Ok(dl) = crate::download_dir().read_dir() {
+        for entry in dl.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(".staging-") && name != ".staging-" {
+                let path = entry.path();
+                if path.is_dir() {
+                    // Legacy dirs: remove unconditionally (they're from old versions)
+                    let _ = std::fs::remove_dir_all(&path);
+                }
+            }
+        }
+    }
+}
+
 pub fn now_secs() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -780,6 +821,20 @@ pub async fn api_hotspot() -> Json<serde_json::Value> {
 pub async fn run(port: u16) {
     print_banner(port);
     let app = build_router(port);
+
+    // C8: periodic sweep loop (every 5 min) -- stale sessions, pending, tokens, staging
+    {
+        let sweep_interval = std::time::Duration::from_secs(5 * 60);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(sweep_interval).await;
+                sweep_stale_sessions();
+                confirm::sweep_stale_pending();
+                sweep_download_tokens();
+                sweep_staging();
+            }
+        });
+    }
 
     // HTTP 监听器（本地 WebView 用，http://127.0.0.1:port —— 回环无安全风险）
     let http_addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));

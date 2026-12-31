@@ -137,3 +137,68 @@ fn log_queue_is_bounded() {
     let cap = file_shell::logger::channel_capacity();
     assert_eq!(cap, Some(4096), "log channel must be bounded at 4096, got {:?}", cap);
 }
+
+// C9: clipboard expires after 24h TTL
+#[tokio::test]
+async fn clipboard_expires_after_ttl() {
+    let _g = serial();
+    let runtime = TempDir::new().unwrap();
+    std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
+    std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
+    let router = test_router();
+    let pin = file_shell::load_or_create_pin();
+
+    // 1. Send clipboard text
+    let body = serde_json::json!({ "text": "hello clipboard" });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/clipboard/send")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "send must 200");
+
+    // 2. Tamper mtime to now-25h
+    let cb_file = runtime.path().join(".server-state").join("clipboard.json");
+    if let Ok(text) = std::fs::read_to_string(&cb_file) {
+        if let Ok(mut data) = serde_json::from_str::<serde_json::Value>(&text) {
+            // Set mtime to 25h ago
+            let old_mtime = crate_now_secs() - 25.0 * 3600.0;
+            data["mtime"] = serde_json::json!(old_mtime);
+            let _ = std::fs::write(&cb_file, data.to_string());
+        }
+    }
+
+    // 3. GET /api/clipboard -> empty text, file deleted
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/clipboard")
+                .header("x-pin", &pin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["text"], "", "expired clipboard must return empty text");
+    assert!(!cb_file.exists(), "expired clipboard file must be deleted");
+}
+
+// Helper for C9 test
+fn crate_now_secs() -> f64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}

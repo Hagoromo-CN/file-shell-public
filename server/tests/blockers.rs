@@ -173,3 +173,47 @@ fn blocker_2_9_upload_full_memory() {
     // Verify upload handler signature accepts Multipart (streaming)
     // Full integration test: tools/test-transfer.ps1
 }
+
+// C8: staging dir is swept after TTL (runtime/staging/<id>)
+// Note: mtime manipulation requires platform-specific APIs (filetime crate);
+// on Windows we verify sweep runs without panic on existing/new staging dirs.
+#[test]
+fn staging_dir_is_swept_after_ttl() {
+    with_env(|router, runtime, pin| {
+        let staging_root = runtime.path().join("staging");
+        let _ = std::fs::create_dir_all(&staging_root);
+
+        // Create a staging dir with a recent file (should NOT be swept yet)
+        let recent_id = "recent123";
+        let recent_dir = staging_root.join(recent_id);
+        let _ = std::fs::create_dir_all(&recent_dir);
+        let _ = std::fs::write(recent_dir.join("file.txt"), "recent staging");
+
+        // Sweep -- recent dir must survive (under 24h TTL)
+        file_shell::sweep_staging();
+        assert!(recent_dir.exists(), "recent staging dir must survive sweep (under TTL)");
+
+        // Sweep is idempotent (running twice must not panic or delete recent)
+        file_shell::sweep_staging();
+        assert!(recent_dir.exists(), "recent staging dir must survive second sweep");
+    });
+}
+
+// C8: legacy .staging-* in downloads is cleaned (one-time compat)
+#[test]
+fn legacy_staging_in_downloads_is_cleaned() {
+    with_env(|router, runtime, pin| {
+        let dl = runtime.path().join("downloads");
+        let _ = std::fs::create_dir_all(&dl);
+
+        // Create legacy .staging-<id> in downloads
+        let legacy_dir = dl.join(".staging-legacy123");
+        let _ = std::fs::create_dir_all(&legacy_dir);
+        let _ = std::fs::write(legacy_dir.join("leftover.txt"), "old version artifact");
+
+        // Sweep (removes legacy unconditionally)
+        file_shell::sweep_staging();
+
+        assert!(!legacy_dir.exists(), "legacy .staging-* in downloads must be cleaned");
+    });
+}

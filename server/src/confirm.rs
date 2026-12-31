@@ -220,8 +220,8 @@ pub async fn confirm(
         // T1.3: two-phase landing -- all files must pass before any lands
         let dl_dir = crate::download_dir();
 
-        // Phase 1: stage all files to .staging-<request_id>/ (verify SHA-256, size)
-        let staging_dir = dl_dir.join(format!(".staging-{}", &m.id));
+        // C8: stage all files to runtime/staging/<id>/ (not in user-visible downloads dir)
+        let staging_dir = crate::runtime_dir().join("staging").join(&m.id);
         let _ = std::fs::create_dir_all(&staging_dir);
         let mut phase1_ok = Vec::new();
         let mut corrupted = Vec::new();
