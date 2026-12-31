@@ -451,7 +451,13 @@ pub async fn upload_commit(
         if actual_hex != *expected_sha {
             // Delete the bad file, keep session for retry
             let _ = std::fs::remove_file(&target);
-            return Err(api_error(StatusCode::UNPROCESSABLE_ENTITY, "SHA-256 校验失败"));
+            // C5: include expected/actual prefixes for debugging
+            return Err(api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("SHA-256 校验失败 (expected: {}…, actual: {}…)",
+                    &expected_sha[..8.min(expected_sha.len())],
+                    &actual_hex[..8.min(actual_hex.len())]),
+        ));
         }
     }
 

@@ -277,15 +277,16 @@ pub async fn api_pin_set(Json(body): Json<PinSetBody>) -> Json<serde_json::Value
     if !(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit())) {
         return Json(serde_json::json!({"ok": false, "detail": "PIN 必须是 6 位数字"}));
     }
-    let old_pin = SERVER_PIN.lock().unwrap().clone();
+    let _old_pin = SERVER_PIN.lock().unwrap().clone();
     let _ = std::fs::create_dir_all(pin_file().parent().unwrap());
     let _ = std::fs::write(pin_file(), &pin);
     *SERVER_PIN.lock().unwrap() = Some(pin.clone());
-    // T1.4: audit log
+    // C6: audit log WITHOUT old PIN value (old PIN was valid until this moment,
+    // writing it into a plaintext log file = leaving credentials behind)
     crate::logger::log(
         crate::logger::Level::Info,
         "PIN_CHANGED",
-        &format!("PIN changed (old: {:?})", old_pin),
+        "PIN changed",
     );
     Json(serde_json::json!({"ok": true, "pin": pin}))
 }

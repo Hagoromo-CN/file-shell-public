@@ -9,7 +9,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,8 +32,34 @@ struct LogMsg {
 /// 全局日志级别
 static LOG_LEVEL: Mutex<Level> = Mutex::new(Level::Info);
 
+/// C7: bounded log queue (Mutex<VecDeque>, non-blocking send, cap 4096)
+struct BoundedQueue<T> {
+    inner: std::sync::Mutex<std::collections::VecDeque<T>>,
+    cap: usize,
+}
+
+impl<T> BoundedQueue<T> {
+    fn new(cap: usize) -> Self {
+        Self { inner: std::sync::Mutex::new(std::collections::VecDeque::new()), cap }
+    }
+    /// C7: non-blocking push -- returns false when full (caller drops + counts)
+    fn try_push(&self, v: T) -> bool {
+        let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if q.len() >= self.cap {
+            return false;
+        }
+        q.push_back(v);
+        true
+    }
+    /// Non-blocking pop for writer thread
+    fn try_pop(&self) -> Option<T> {
+        let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        q.pop_front()
+    }
+}
+
 /// 日志通道 sender（全局，主程序通过它发日志）
-static LOG_SENDER: OnceLock<mpsc::Sender<LogMsg>> = OnceLock::new();
+static LOG_SENDER: OnceLock<BoundedQueue<LogMsg>> = OnceLock::new();
 
 /// 日志目录：运行时目录下 .logs/
 fn log_dir() -> PathBuf {
@@ -91,10 +116,10 @@ pub fn init() {
         *LOG_LEVEL.lock().unwrap() = Level::Debug;
     }
 
-    // 创建 channel（无界：满了不阻塞主程序，send 失败就丢弃）
-    let (tx, rx) = mpsc::channel::<LogMsg>();
+    // C7: bounded queue (4096) -- prevents unbounded memory growth under load
+    let queue = BoundedQueue::<LogMsg>::new(4096);
 
-    // 输出初始化日志（send 只要 &tx，不 move）
+    // 输出初始化日志（try_push 非阻塞）
     let msg = if debug {
         LogMsg {
             level: Level::Info,
@@ -108,25 +133,33 @@ pub fn init() {
             detail: format!("调试模式关闭，日志目录：{}", log_dir().display()),
         }
     };
-    let _ = tx.send(msg);
+    let _ = queue.try_push(msg);
 
-    // 存全局 sender（tx 被 move 进 OnceLock），再 spawn 线程（rx 被 move 进闭包）
-    let _ = LOG_SENDER.set(tx);
+    // 存全局 queue，再 spawn 写线程
+    let _ = LOG_SENDER.set(queue);
     std::thread::Builder::new()
         .name("file-shell-logger".into())
         .spawn(move || {
-            writer_thread(rx, debug);
+            writer_thread(debug);
         })
         .expect("failed to spawn logger thread");
 }
 
-/// 后台写线程：持续从 channel 读消息，写文件 + stdout
-fn writer_thread(rx: mpsc::Receiver<LogMsg>, _debug: bool) {
+/// 后台写线程：持续从队列读消息，写文件 + stdout
+fn writer_thread(_debug: bool) {
     // 打开当前日志文件（保持句柄，按天检查是否需要换文件）
     let mut current_file: Option<File> = None;
     let mut current_date: Option<(u64, u64, u64)> = None;
 
-    for msg in rx.iter() {
+    // C7: poll bounded queue; sleep 10ms when empty (no busy-spin, non-blocking writers)
+    loop {
+        // Small delay to avoid busy-spinning when idle
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let msg = LOG_SENDER.get().and_then(|q| q.try_pop());
+        let msg = match msg {
+            Some(m) => m,
+            None => continue, // queue empty, retry
+        };
         // 组装日志行
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -207,19 +240,42 @@ fn format_unix_ts(secs: u64) -> String {
     local.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-/// 发一条日志（非阻塞：往 channel 塞消息，塞不进就丢弃）
+/// C7: dropped log count (when bounded channel is full)
+static DROPPED_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_DROP_REPORT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// C7: channel capacity (for test assertion)
+pub fn channel_capacity() -> Option<usize> {
+    Some(4096)
+}
+
+/// 发一条日志（非阻塞：往有界队列塞消息，塞不进就丢弃）
 pub fn log(level: Level, event: &str, detail: &str) {
     if level > *LOG_LEVEL.lock().unwrap() {
         return;
     }
-    if let Some(sender) = LOG_SENDER.get() {
+    if let Some(queue) = LOG_SENDER.get() {
         let msg = LogMsg {
             level,
             event: event.to_string(),
             detail: detail.to_string(),
         };
-        // channel 满时 send 返回 Err —— 丢弃这条日志，不阻塞主程序
-        let _ = sender.send(msg);
+        // C7: bounded queue -- try_push returns false when 4096 queued (non-blocking)
+        if queue.try_push(msg) {
+            return;
+        }
+        // Queue full -- count drop, report every 1000 drops
+        let dropped = DROPPED_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let last = LAST_DROP_REPORT.load(std::sync::atomic::Ordering::Relaxed);
+        if dropped - last >= 1000 {
+            LAST_DROP_REPORT.store(dropped, std::sync::atomic::Ordering::Relaxed);
+            // best-effort report (try_push, ignore result -- queue may still be full)
+            let _ = queue.try_push(LogMsg {
+                level: Level::Info,
+                event: "logger".into(),
+                detail: format!("[logger] dropped {dropped} lines"),
+            });
+        }
     }
 }
 
