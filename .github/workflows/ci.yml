@@ -40,13 +40,17 @@ jobs:
 
       - name: cargo clippy
         working-directory: server
-        continue-on-error: true
+        continue-on-error: true   # C15: local toolchain lacks clippy component; promote to blocking once verified locally
         run: cargo clippy -- -D warnings
 
       # TypeScript type check
       - name: tsc --noEmit
         working-directory: app/web
         run: npx tsc --noEmit
+
+      # C16: ledger drift check (deleting a ledger line = CI red)
+      - name: ledger drift
+        run: bash scripts/gen-ledger.sh --check
 
       # Non-blocking security audits
       - name: cargo audit
@@ -58,3 +62,35 @@ jobs:
         working-directory: app/web
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
+
+  # C17: three-platform packaging (artifacts only; release triggered manually by owner)
+  package:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+      - name: npm ci + build
+        working-directory: app/web
+        run: |
+          npm ci
+          npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: tauri build
+        working-directory: app/src-tauri
+        run: npx tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileShell-${{ matrix.os }}
+          path: app/src-tauri/target/release/bundle/
+          if-no-files-found: warn
