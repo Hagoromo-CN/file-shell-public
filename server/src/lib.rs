@@ -144,6 +144,21 @@ pub struct AppState {
 ///   切换后写回 download-dir.txt，重启保持。
 static DOWNLOAD_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
 
+// T1.1: allow_root -- first-run records parent of download_dir as the only writable root.
+// api_dir_set only accepts paths under allow_root.
+static ALLOW_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// T1.1: get or init allow_root (parent of current download_dir).
+fn allow_root() -> PathBuf {
+    if let Some(root) = ALLOW_ROOT.get() {
+        return root.clone();
+    }
+    let dl = download_dir();
+    let root = dl.parent().unwrap_or(&dl).to_path_buf();
+    let _ = ALLOW_ROOT.set(root.clone());
+    root
+}
+
 /// 当前下载目录（每次调用读全局，切换后立即对新文件生效）。
 pub fn download_dir() -> PathBuf {
     DOWNLOAD_DIR.read().unwrap().clone().unwrap_or_else(|| {
@@ -186,25 +201,27 @@ fn init_download_dir() {
     *DOWNLOAD_DIR.write().unwrap() = Some(dir);
 }
 
-/// 切换下载目录（/api/dir POST）：校验路径可建，写配置文件，
-/// 更新全局 —— 新收到的文件立即落到新目录。
+/// 切换下载目录（/api/dir POST）：T1.1 whitelist -- only under allow_root.
 pub async fn api_dir_set(Json(body): Json<DirBody>) -> Json<serde_json::Value> {
     let dir = body.dir.trim().to_string();
     if dir.is_empty() {
         return Json(serde_json::json!({"ok": false, "detail": "目录不能为空"}));
     }
-    // T2.5: reject path traversal but allow absolute paths (UI sends absolute paths from showDirectoryPicker)
+    let path = PathBuf::from(&dir);
+    // T1.1: reject path traversal
     if dir.contains("..") {
         return Json(serde_json::json!({"ok": false, "detail": "不允许路径穿越"}));
     }
-    // Reject system directories (basic safety)
-    let lower = dir.to_lowercase();
-    if lower.contains("\\windows\\system32") || lower.contains("\\windows\\syswow64")
-        || lower.contains("/etc/") || lower.contains("/usr/") || lower.contains("/bin/")
-    {
-        return Json(serde_json::json!({"ok": false, "detail": "不允许系统目录"}));
+    // T1.1: whitelist -- only allow paths under allow_root
+    let root = allow_root();
+    if !path.starts_with(&root) {
+        crate::logger::log(
+            crate::logger::Level::Info,
+            "DIR_DENIED",
+            &format!("dir change denied (not under allow_root {}): {}", root.display(), dir),
+        );
+        return Json(serde_json::json!({"ok": false, "detail": "目录不在允许范围内"}));
     }
-    let path = PathBuf::from(&dir);
     match std::fs::create_dir_all(&path) {
         Ok(_) => {
             *DOWNLOAD_DIR.write().unwrap() = Some(path.clone());

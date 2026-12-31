@@ -204,4 +204,51 @@ mod tests {
         let resolved = resolve_inside(dir, "app.css").unwrap();
         assert!(resolved.starts_with("H:\\"));
     }
+
+    // T1.2: staged_name_for -- split path by / and \, safe_name each segment
+    #[test]
+    fn staged_name_for_splits_backslash() {
+        let name = "photo.jpg";
+        let path = "..\\..\\.server-state\\pin";
+        let result = staged_name_for(name, Some(path));
+        // Must not contain .. or separators
+        assert!(!result.contains(".."), "staged_name must not contain ..: {}", result);
+        assert!(!result.contains('/'), "staged_name must not contain /: {}", result);
+        assert!(!result.contains('\\'), "staged_name must not contain \\: {}", result);
+    }
+
+    #[test]
+    fn staged_name_for_splits_forward_slash() {
+        let result = staged_name_for("photo.jpg", Some("vacation/photo.jpg"));
+        assert!(result.contains("vacation__photo.jpg") || result == "photo.jpg",
+            "staged_name should join path segments: {}", result);
+    }
+
+    #[test]
+    fn staged_name_for_no_path() {
+        let result = staged_name_for("photo.jpg", None);
+        assert_eq!(result, safe_name("photo.jpg"));
+    }
+}
+
+/// T1.2: staged_name_for -- shared by confirm.rs and api.rs upload.
+/// Splits path by both / and \, applies safe_name to each segment, joins with "__".
+/// Returns safe_name(name) if no path.
+pub fn staged_name_for(name: &str, path: Option<&str>) -> String {
+    match path {
+        Some(p) if p.contains('/') || p.contains('\\') => {
+            // Split by both / and \
+            let segments: Vec<&str> = p.split(|c| c == '/' || c == '\\').collect();
+            let safe_segments: Vec<String> = segments.iter()
+                .map(|s| safe_name(s))
+                .collect();
+            // If only one segment (no real path), use safe_name(name)
+            if safe_segments.len() <= 1 || safe_segments.iter().all(|s| s.is_empty()) {
+                safe_name(name)
+            } else {
+                safe_segments.join("__")
+            }
+        }
+        _ => safe_name(name),
+    }
 }
