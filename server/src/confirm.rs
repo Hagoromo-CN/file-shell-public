@@ -30,6 +30,17 @@ fn pending_dir(id: &str) -> Result<PathBuf, Response> {
     Ok(pending_root().join(id))
 }
 
+/// R1: look up a file's SHA-256 from the manifest (fallback when meta.sha256 absent).
+pub fn lookup_manifest_sha(request_id: &str, filename: &str) -> Option<String> {
+    let text = std::fs::read_to_string(pending_dir(request_id).ok()?).ok()?;
+    let manifest: Manifest = serde_json::from_str(&text).ok()?;
+    manifest
+        .files
+        .into_iter()
+        .find(|f| f.name == filename)
+        .and_then(|f| f.sha256)
+}
+
 /// 待确认清单（manifest.json 的结构）。
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Manifest {
@@ -319,31 +330,63 @@ pub async fn confirm(
             })));
         }
 
-        m.status = "accepted".to_string();
+        // R1: assemble chunked sessions on receiver accept (before marking accepted)
+        let mut pending_sessions: Vec<String> = Vec::new();
+        let mut sha_mismatch = false;
+        for sid in &m.sessions {
+            match crate::chunked::assemble_session(sid) {
+                Ok(a) => {
+                    landed.push(a.name);
+                }
+                Err(e) => {
+                    // R1: 422 = SHA mismatch -> rollback everything landed this request
+                    if e.status() == axum::http::StatusCode::UNPROCESSABLE_ENTITY {
+                        sha_mismatch = true;
+                        break;
+                    }
+                    // R1: 400 (missing/incomplete chunks) -> skip, report pending_sessions,
+                    // do NOT change request status (sender resumes later)
+                    pending_sessions.push(sid.clone());
+                }
+            }
+        }
+
+        if sha_mismatch {
+            // Rollback: delete every file landed this request (staging + assembled)
+            for f in &phase1_ok {
+                let staged_name = crate::filenames::staged_name_for(&f.name, f.path.as_deref());
+                let _ = std::fs::remove_file(staging_dir.join(&staged_name));
+                let target = match &f.path {
+                    Some(p) if p.contains('/') || p.contains('\\') => {
+                        crate::filenames::land_path(&dl_dir, p)
+                    }
+                    _ => unique_path(&dl_dir, &safe_name(&f.name)),
+                };
+                let _ = std::fs::remove_file(&target);
+            }
+            for p in &renamed {
+                let _ = std::fs::remove_file(p);
+            }
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "detail": "SHA-256 校验失败，整单已回滚",
+            })));
+        }
+
+        // R1: mark accepted only when no session is left pending
+        if pending_sessions.is_empty() {
+            m.status = "accepted".to_string();
+        }
         let _ = std::fs::write(
             dir.join("manifest.json"),
             serde_json::to_string_pretty(&m).unwrap(),
         );
-        // 分块会话标记已批准（commit 接口据此放行拼接）
-        for sid in &m.sessions {
-            let sdir = crate::chunked::session_dir_unchecked(sid);
-            if sdir.is_dir() {
-                let meta_path = sdir.join("meta.json");
-                if let Ok(text) = std::fs::read_to_string(&meta_path) {
-                    if let Ok(mut meta) = serde_json::from_str::<crate::chunked::Meta>(&text) {
-                        meta.status = "approved".to_string();
-                        let _ = std::fs::write(
-                            &meta_path,
-                            serde_json::to_string_pretty(&meta).unwrap(),
-                        );
-                    }
-                }
-            }
-        }
         Ok(Json(serde_json::json!({
             "ok": true,
-            "accepted": true,
+            "accepted": pending_sessions.is_empty(),
             "landed": landed,
+            "pending_sessions": pending_sessions,
         })))
     } else {
         // 拒绝：暂存 + 关联会话全部删除
