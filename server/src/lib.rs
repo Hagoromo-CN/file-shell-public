@@ -352,10 +352,10 @@ async fn cors_middleware(
     );
     response
 }
-/// T1.2: External-facing router -- ALL endpoints with PIN gate.
+/// T1.2: External-facing router -- ALL data endpoints with PIN gate.
 /// External port (0.0.0.0:port+1) serves this; localhost HTTP also serves build_router.
 /// The PIN gate middleware is the security boundary -- data endpoints require x-pin.
-/// /api/info, /api/pin, /api/hotspot, /api/logs are unauthenticated (by design).
+/// /api/pin is NOT here (PIN itself must not be public on external port).
 pub fn build_external_router(port: u16) -> Router {
     let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
     let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
@@ -363,8 +363,6 @@ pub fn build_external_router(port: u16) -> Router {
         .route("/", get(api::index))
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
-        .route("/api/pin", get(api_pin))
-        .route("/api/hotspot", get(api_hotspot))
         .route(
             "/api/download-token",
             get(api_download_token).layer(pin_gate.clone()),
