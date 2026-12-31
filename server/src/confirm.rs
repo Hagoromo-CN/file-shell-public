@@ -32,7 +32,7 @@ fn pending_dir(id: &str) -> Result<PathBuf, Response> {
 
 /// R1: look up a file's SHA-256 from the manifest (fallback when meta.sha256 absent).
 pub fn lookup_manifest_sha(request_id: &str, filename: &str) -> Option<String> {
-    let text = std::fs::read_to_string(pending_dir(request_id).ok()?).ok()?;
+    let text = std::fs::read_to_string(pending_dir(request_id).ok()?.join("manifest.json")).ok()?;
     let manifest: Manifest = serde_json::from_str(&text).ok()?;
     manifest
         .files

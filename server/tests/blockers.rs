@@ -558,3 +558,229 @@ async fn accept_with_incomplete_parts_reports_pending_sessions() {
     let dl = std::env::var("FILE_SHELL_DIR").unwrap();
     assert_eq!(std::fs::read_dir(&dl).unwrap().count(), 0, "no file may land");
 }
+
+// ---- R2: session quota excludes _pending, failure releases, retry reuses ----
+
+#[tokio::test]
+async fn upload_quota_excludes_pending_dir() {
+    let (_g, router, _rt, pin) = env_setup();
+    let payload = vec![5u8; 8];
+    let sha = sha256_hex(&payload);
+
+    // Pre-create 3 real session dirs + a _pending (manifest staging) dir
+    let uploads = std::env::var("FILE_SHELL_RUNTIME_DIR").unwrap();
+    let uploads_root = format!("{uploads}/.uploads");
+    let _ = std::fs::create_dir_all(&uploads_root);
+    for i in 0..3 {
+        let d = format!("{uploads_root}/aaaa000{i}");
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(format!("{d}/meta.json"), serde_json::json!({
+            "filename": "old.bin", "size": 8, "total": 1,
+            "status": "pending", "request": "aaaa0000", "path": null, "owner": "cc", "sha256": null,
+        }).to_string());
+        let _ = std::fs::write(format!("{d}/p0000.part"), &payload);
+    }
+    // _pending is manifest staging, NOT a session
+    let _ = std::fs::create_dir_all(format!("{uploads_root}/_pending/old0001"));
+
+    // New session must still be accepted (200) -- quota counts only real sessions
+    let manifest = serde_json::json!({
+        "files": [{"name": "new.bin", "size": 8, "sha256": sha}]
+    });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/request")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "request must 200");
+
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let rid = rid["request_id"].as_str().unwrap().to_string();
+
+    let sid = "bbbb1111bbbb1111";
+    let form = chunk_multipart(&sid, &rid, "new.bin", 8, 0, 1, Some(&sha), &payload);
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/chunk")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("x-fs-client", "cc")
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "4th session must be accepted (_pending excluded from quota)"
+    );
+}
+
+#[tokio::test]
+async fn failed_session_is_released_after_reject() {
+    let (_g, router, _rt, pin) = env_setup();
+    let payload = vec![6u8; 8];
+    let sha = sha256_hex(&payload);
+
+    let manifest = serde_json::json!({
+        "files": [{"name": "rej.bin", "size": 8, "sha256": sha}]
+    });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/request")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let rid = rid["request_id"].as_str().unwrap().to_string();
+
+    let sid = "cccc2222cccc2222";
+    let form = chunk_multipart(&sid, &rid, "rej.bin", 8, 0, 1, Some(&sha), &payload);
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/chunk")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("x-fs-client", "cc")
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Session dir must exist before reject
+    let uploads = std::env::var("FILE_SHELL_RUNTIME_DIR").unwrap();
+    let sdir = format!("{uploads}/.uploads/{sid}");
+    assert!(
+        std::path::Path::new(&sdir).exists(),
+        "session dir must exist while pending"
+    );
+
+    // Reject -> session released
+    let confirm = serde_json::json!({ "request_id": rid, "accept": false });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/confirm")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(confirm.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["rejected"], true, "confirm must report rejected");
+    assert!(
+        !std::path::Path::new(&sdir).exists(),
+        "session dir must be released after reject"
+    );
+}
+
+#[tokio::test]
+async fn retry_reuses_same_session_dir() {
+    let (_g, router, _rt, pin) = env_setup();
+    let payload = vec![7u8; 8];
+    let manifest = serde_json::json!({
+        "files": [{"name": "retry.bin", "size": 8, "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}]
+    });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/request")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let rid = rid["request_id"].as_str().unwrap().to_string();
+
+    // Upload chunk first (no sha256 in chunk form -> meta.sha256 None -> manifest fallback all-zeros)
+    let sid = "dddd3333dddd3333";
+    let form = chunk_multipart(&sid, &rid, "retry.bin", 8, 0, 1, None, &payload);
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/chunk")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("x-fs-client", "cc")
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "chunk must upload");
+
+    // Two confirm attempts -> SHA mismatch (422-equivalent rollback) each;
+    // session kept for retry (count unchanged)
+    for _ in 0..2 {
+        let confirm = serde_json::json!({ "request_id": rid, "accept": true });
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/upload/confirm")
+                    .method("POST")
+                    .header("x-pin", &pin)
+                    .header("content-type", "application/json")
+                    .body(Body::from(confirm.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["ok"], false, "wrong sha must roll back (ok:false)");
+    }
+
+    let uploads = std::env::var("FILE_SHELL_RUNTIME_DIR").unwrap();
+    let sessions: Vec<_> = std::fs::read_dir(format!("{uploads}/.uploads"))
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name().to_string_lossy().starts_with("dddd3333")
+            })
+            .collect();
+    assert_eq!(
+        sessions.len(),
+        1,
+        "session count must be unchanged after 422 retries (session kept for retry)"
+    );
+}

@@ -54,11 +54,13 @@ pub fn sweep_stale_sessions() {
         return;
     }
     let _now = now_secs();
-    let ttl: f64 = 24.0 * 3600.0;
+    // R2.3: session TTL tightened 24h -> 2h (pending keeps 1h in sweep_stale_pending)
+    let ttl: f64 = 2.0 * 3600.0;
     if let Ok(entries) = std::fs::read_dir(&uploads) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.is_empty() || name.starts_with('.') {
+            // R2.1: manifest staging dirs (_pending) are not sessions
+            if name.is_empty() || name.starts_with('.') || name.starts_with('_') {
                 continue;
             }
             let path = entry.path();

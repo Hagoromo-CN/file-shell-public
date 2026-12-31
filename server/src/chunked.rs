@@ -243,17 +243,27 @@ async fn save_part(
         ));
     }
 
-    // T1.5: concurrent session limit (max 4 active sessions)
+    // R2: concurrent session limit (max 4 active sessions) -- _pending excluded
     let uploads_root = uploads_dir();
     if let Ok(entries) = std::fs::read_dir(&uploads_root) {
-        let active = entries
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-            .count();
+        let mut active: usize = 0;
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // R2.1: manifest staging dirs (_pending) are not sessions
+            if name.starts_with('_') {
+                continue;
+            }
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                active += 1;
+            }
+        }
         if active >= 4 {
             return Err(api_error(
                 StatusCode::TOO_MANY_REQUESTS,
-                "并发会话过多，请等待现有会话完成",
+                &format!(
+                    "并发会话过多（当前 {} 个，上限 3），未完成会话会在 2 小时内自动清理",
+                    active
+                ),
             ));
         }
     }
