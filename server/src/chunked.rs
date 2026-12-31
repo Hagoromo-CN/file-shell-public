@@ -64,6 +64,9 @@ pub struct Meta {
     /// T1.4: session owner (client IP or x-fs-client header) -- verified on status/commit
     #[serde(default)]
     pub owner: Option<String>,
+    /// R1: SHA-256 of the full file (from chunk form field or manifest fallback)
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 // ---------------------------------------------------------------- 收分片
@@ -85,6 +88,8 @@ pub async fn upload_chunk(
     let mut total: Option<u32> = None;
     let mut request_id: Option<String> = None;
     let mut path: Option<String> = None;
+    // R1: sha256 of the full file (from chunk form; falls back to manifest)
+    let mut sha256: Option<String> = None;
 
     loop {
         let field = match multipart
@@ -147,6 +152,12 @@ pub async fn upload_chunk(
                     api_error(StatusCode::BAD_REQUEST, &format!("读取 path 失败：{e}"))
                 })?);
             }
+            // R1: full-file SHA-256 (written into meta at session creation)
+            "sha256" => {
+                sha256 = Some(field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 sha256 失败：{e}"))
+                })?);
+            }
             "chunk" => {
                 let session = session.ok_or_else(|| {
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 session")
@@ -184,6 +195,7 @@ pub async fn upload_chunk(
                     Some(&request_id),
                     path,
                     owner.as_deref(),
+                    sha256.as_deref(),
                     field,
                 )
                 .await;
@@ -211,6 +223,7 @@ async fn save_part(
     request_id: Option<&str>,
     path: Option<&str>,
     owner: Option<&str>,
+    sha256: Option<&str>,
     mut field: axum::extract::multipart::Field<'_>,
 ) -> Result<Json<serde_json::Value>, Response> {
     if size == 0 || total == 0 || index >= total {
@@ -230,17 +243,27 @@ async fn save_part(
         ));
     }
 
-    // T1.5: concurrent session limit (max 4 active sessions)
+    // R2: concurrent session limit (max 4 active sessions) -- _pending excluded
     let uploads_root = uploads_dir();
     if let Ok(entries) = std::fs::read_dir(&uploads_root) {
-        let active = entries
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-            .count();
+        let mut active: usize = 0;
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // R2.1: manifest staging dirs (_pending) are not sessions
+            if name.starts_with('_') {
+                continue;
+            }
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                active += 1;
+            }
+        }
         if active >= 4 {
             return Err(api_error(
                 StatusCode::TOO_MANY_REQUESTS,
-                "并发会话过多，请等待现有会话完成",
+                &format!(
+                    "并发会话过多（当前 {} 个，上限 3），未完成会话会在 2 小时内自动清理",
+                    active
+                ),
             ));
         }
     }
@@ -278,6 +301,7 @@ async fn save_part(
             request: request_id.map(|s| s.to_string()),
             path: path.map(|s| s.to_string()),
             owner: owner.map(|s| s.to_string()),
+            sha256: sha256.map(|s| s.to_string()),
         };
         std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap()).map_err(|e| {
             crate::logger::log_error("chunked::save_part", &format!("写元数据失败：{e}"));
@@ -453,7 +477,58 @@ pub async fn upload_commit(
     })?;
     crate::confirm::check_request_status(request_id)?;
 
-    // 校验：分片数量、每片大小都要和 meta 对得上
+    // R1: thin shell -- assembly extracted into assemble_session (card R1.1/R1.2)
+    // R1: form sha256 overrides meta value if provided
+    if let Some(override_sha) = &sha256 {
+        let meta_path = sdir.join("meta.json");
+        if let Ok(text) = std::fs::read_to_string(&meta_path) {
+            if let Ok(mut m) = serde_json::from_str::<serde_json::Value>(&text) {
+                m["sha256"] = serde_json::json!(override_sha);
+                let _ = std::fs::write(&meta_path, m.to_string());
+            }
+        }
+    }
+    let assembled = assemble_session(&session)?;
+    Ok(Json(CommitResp {
+        ok: true,
+        name: assembled.name,
+        size_text: crate::api::human_size(assembled.size),
+    }))
+}
+
+/// R1: assembled result of a chunk session
+pub struct Assembled {
+    pub name: String,
+    pub path: std::path::PathBuf,
+    pub size: u64,
+}
+
+/// R1: assemble a chunk session (card R1.1 -- logic unchanged from former inline body):
+/// integrity check -> stream concat -> land -> SHA-256 verify -> cleanup + detach.
+/// SHA source: meta.sha256 (written at session creation from upload_chunk's sha256 form
+/// field); upload_commit's form field overrides it; absent -> manifest fallback.
+pub fn assemble_session(session: &str) -> Result<Assembled, Response> {
+    let sdir = session_dir(session)?;
+    if !sdir.is_dir() {
+        return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
+    }
+    let meta: Meta = serde_json::from_slice(
+        &std::fs::read(sdir.join("meta.json"))
+            .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?,
+    )
+    .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?;
+
+    // SHA source: meta.sha256; if absent, fall back to manifest entry (R1)
+    let mut expected_sha: Option<String> = meta.sha256.clone();
+    if expected_sha.is_none() {
+        if let Some(rid) = &meta.request {
+            if let Some(sha) = crate::confirm::lookup_manifest_sha(rid, &meta.filename) {
+                expected_sha = Some(sha);
+            }
+        }
+    }
+    let total = meta.total;
+    let size = meta.size;
     for i in 0..total {
         let part = sdir.join(format!("p{i:04}.part"));
         let expected = std::cmp::min(
@@ -468,20 +543,19 @@ pub async fn upload_commit(
         };
         if meta_part.len() != expected {
             return Err(api_error(
-                StatusCode::BAD_REQUEST,
-                &format!("分片 {} 大小不符", i),
-            ));
+                    StatusCode::BAD_REQUEST,
+                    &format!("分片 {} 大小不符", i),
+                ));
         }
     }
 
-    // 流式拼接：1MB 缓冲边读边写，4GB 的文件也只用 1MB 内存
-    // 文件夹传输（meta.path 有值）→ 保留目录结构落地；否则平铺
+    // 流式拼接：1MB 缓冲边读边写
     let target = match &meta.path {
         Some(p) if p.contains('/') => crate::filenames::land_path(&crate::download_dir(), p),
-        _ => unique_path(&crate::download_dir(), &safe_name(&filename)),
+        _ => unique_path(&crate::download_dir(), &safe_name(&meta.filename)),
     };
     let mut out = std::fs::File::create(&target).map_err(|e| {
-        crate::logger::log_error("chunked::upload_commit", &format!("创建目标文件失败：{e}"));
+        crate::logger::log_error("chunked::assemble_session", &format!("创建目标文件失败：{e}"));
         api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("创建目标文件失败：{e}"),
@@ -492,7 +566,7 @@ pub async fn upload_commit(
     for i in 0..total {
         let mut part = std::fs::File::open(sdir.join(format!("p{i:04}.part"))).map_err(|e| {
             crate::logger::log_error(
-                "chunked::upload_commit",
+                "chunked::assemble_session",
                 &format!("打开分片 {} 失败：{e}", i),
             );
             api_error(
@@ -503,7 +577,7 @@ pub async fn upload_commit(
         loop {
             let read = part.read(&mut buf).map_err(|e| {
                 crate::logger::log_error(
-                    "chunked::upload_commit",
+                    "chunked::assemble_session",
                     &format!("读分片 {} 失败：{e}", i),
                 );
                 api_error(
@@ -515,7 +589,7 @@ pub async fn upload_commit(
                 break;
             }
             out.write_all(&buf[..read]).map_err(|e| {
-                crate::logger::log_error("chunked::upload_commit", &format!("写目标文件失败：{e}"));
+                crate::logger::log_error("chunked::assemble_session", &format!("写目标文件失败：{e}"));
                 api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     &format!("写目标文件失败：{e}"),
@@ -525,8 +599,8 @@ pub async fn upload_commit(
     }
     drop(out);
 
-    // T2.1: SHA-256 verification after assembly
-    if let Some(expected_sha) = &sha256 {
+    // SHA-256 verification after assembly (R1: same behavior as before)
+    if let Some(expected_sha) = &expected_sha {
         let actual = {
             use sha2::{Digest, Sha256};
             let mut hasher = Sha256::new();
@@ -553,9 +627,7 @@ pub async fn upload_commit(
         };
         let actual_hex: String = actual.iter().map(|b| format!("{:02x}", b)).collect();
         if actual_hex != *expected_sha {
-            // Delete the bad file, keep session for retry
             let _ = std::fs::remove_file(&target);
-            // C5: include expected/actual prefixes for debugging
             return Err(api_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 &format!(
@@ -567,26 +639,23 @@ pub async fn upload_commit(
         }
     }
 
-    // 拼接完成，清掉会话目录（别让 .uploads 越攒越多）
+    // 拼接完成，清掉会话目录；detach from manifest
     let _ = std::fs::remove_dir_all(&sdir);
-    // 从报备清单里摘掉这个会话（清单等其他文件确认时收尾）
     if let Some(request_id) = &meta.request {
-        crate::confirm::detach_session(request_id, &session);
+        crate::confirm::detach_session(request_id, session);
     }
 
     let saved_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-    // 结构化落地时显示相对路径，平铺时显示文件名
     let display_name = match &meta.path {
         Some(p) if p.contains('/') => p.clone(),
-        _ => filename.clone(),
+        _ => meta.filename.clone(),
     };
-    Ok(Json(CommitResp {
-        ok: true,
+    Ok(Assembled {
         name: display_name,
-        size_text: crate::api::human_size(saved_size),
-    }))
+        path: target,
+        size: saved_size,
+    })
 }
-
 /// 从 multipart 表单里解析 commit 的四个文本字段。
 async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Response> {
     let mut session = None;

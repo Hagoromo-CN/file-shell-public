@@ -266,8 +266,9 @@ export default function App() {
 
   // ---- Send functions (function declarations, hoisted) ----
 
-  // C2: send as single chunk via /api/upload/chunk + /api/upload/commit
-  // Used for external mode (port 8766) where /api/upload is not available
+  // C2/R1: send as single chunk via /api/upload/chunk.
+  // Used for external mode (port 8766) where /api/upload is not available.
+  // R1: NO commit call -- server assembles on receiver accept.
   async function sendAsOneChunk(file: File, path: string, requestId: string): Promise<void> {
     const total = 1
     const sessionId = (crypto.randomUUID?.() || Date.now().toString(16)).replace(/-/g, '')
@@ -281,6 +282,7 @@ export default function App() {
     form.append('size', String(file.size))
     form.append('index', '0')
     form.append('total', String(total))
+    form.append('sha256', sha256)
     form.append('chunk', blob, `${file.name}.part0`)
     await new Promise<void>((resolve, reject) => {
       const xhr = new XMLHttpRequest()
@@ -288,21 +290,13 @@ export default function App() {
       xhr.setRequestHeader('x-pin', currentPin())
       xhr.setRequestHeader('x-fs-client', getClientId())
       xhr.addEventListener('load', () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve()
-        else reject(new Error(`HTTP ${xhr.status}`))
-      })
+        // R1: all chunks 2xx = done -- server assembles on receiver accept
+          if (xhr.status >= 200 && xhr.status < 300) resolve()
+          else reject(new Error(`HTTP ${xhr.status}`))
+        })
       xhr.addEventListener('error', () => reject(new Error('网络错误')))
       xhr.send(form)
     })
-    // commit
-    const commitForm = new FormData()
-    commitForm.append('session', sessionId)
-    commitForm.append('filename', file.name)
-    commitForm.append('size', String(file.size))
-    commitForm.append('total', String(total))
-    commitForm.append('sha256', sha256)
-    const resp = await fsFetch('/api/upload/commit', { method: 'POST', body: commitForm })
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
   }
 
   function sendSingle(file: File, path: string, requestId: string): Promise<void> {
@@ -364,9 +358,10 @@ export default function App() {
     })
   }
 
-  async function sendChunked(file: File, path: string, requestId: string, attempt = 0) {
+  // R1: chunked upload -- chunks only; server assembles on receiver accept (no commit call)
+  async function sendChunked(file: File, path: string, requestId: string) {
     const total = Math.ceil(file.size / CHUNK_SIZE)
-    // Generate ONE session ID for all chunks + commit (hex-only, matches server whitelist)
+    // Generate ONE session ID for all chunks (hex-only, matches server whitelist)
     const sessionId = (crypto.randomUUID?.() || Date.now().toString(16)).replace(/-/g, '')
     // T2.1: compute SHA-256 before uploading
     const sha256 = await computeSHA256(file)
@@ -380,6 +375,8 @@ export default function App() {
       form.append('size', String(file.size))
       form.append('index', String(i))
       form.append('total', String(total))
+      // R1: sha256 written into meta at session creation (first chunk)
+      if (i === 0) form.append('sha256', sha256)
       form.append('chunk', blob, `${file.name}.part${i}`)
       await new Promise<void>((resolve, reject) => {
         const chunkStart = Date.now()
@@ -417,25 +414,7 @@ export default function App() {
         xhr.send(form)
       })
     }
-    const form = new FormData()
-    form.append('session', sessionId)
-    form.append('filename', file.name)
-    form.append('size', String(file.size))
-    form.append('total', String(total))
-    // T2.1: pass SHA-256 for server-side verification after assembly
-    form.append('sha256', sha256)
-    const resp = await fsFetch('/api/upload/commit', { method: 'POST', body: form })
-    // C5: if hash mismatch, retry up to 2 times then abort
-    if (resp.status === 422) {
-      const data = await resp.json().catch(() => ({}))
-      if (data.detail?.includes('SHA-256') || data.detail?.includes('哈希')) {
-        if (attempt >= 2) throw new Error('SHA-256 连续 3 次不符，已中止')
-        showToast(`校验失败，重试 ${attempt + 1}/2`, 'err')
-        await sendChunked(file, path, requestId, attempt + 1)
-        return
-      }
-    }
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    // R1: NO commit call -- all chunks 2xx = done; server assembles on receiver accept
   }
 
   const sendFiles = async () => {
