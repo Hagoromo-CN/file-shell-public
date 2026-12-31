@@ -199,11 +199,11 @@ pub async fn confirm(
         let mut landed = Vec::new();
         let mut corrupted = Vec::new();
         for f in &m.files {
-            // 暂存名与 api.rs upload 对齐：文件夹传输用扁平化路径（"/" → "__"），
-            // 单文件用原始文件名。否则 confirm 找不到暂存文件。
+            // 暂存名与 api.rs upload 对齐：safe_name 处理后的文件名
+            // 文件夹传输用扁平化路径（"/" → "__"），单文件用 safe_name(f.name)
             let staged_name = match &f.path {
                 Some(p) if p.contains('/') => p.split('/').collect::<Vec<_>>().join("__"),
-                _ => f.name.clone(),
+                _ => crate::filenames::safe_name(&f.name),
             };
             let staged = dir.join(&staged_name);
             if staged.is_file() {
@@ -225,15 +225,26 @@ pub async fn confirm(
                     }
                     _ => unique_path(&crate::download_dir(), &safe_name(&f.name)),
                 };
-                if std::fs::rename(&staged, &target).is_ok() {
-                    // 结构化落地时显示相对路径（"vacation/photo.jpg"），平铺时显示文件名
-                    let display = match &f.path {
-                        Some(p) if p.contains('/') => p.clone(),
-                        _ => f.name.clone(),
-                    };
-                    landed.push(display);
+                // T4.1: atomic landing -- write temp then rename
+                // Prevents partial writes from corrupting the target file
+                let temp_target = target.with_extension(format!(
+                    "{}.tmp",
+                    target.extension().unwrap_or_default().to_string_lossy()
+                ));
+                if std::fs::rename(&staged, &temp_target).is_ok() {
+                    // Atomic rename temp -> final
+                    if std::fs::rename(&temp_target, &target).is_ok() {
+                        let display = match &f.path {
+                            Some(p) if p.contains('/') => p.clone(),
+                            _ => f.name.clone(),
+                        };
+                        landed.push(display);
+                    } else {
+                        // Rename failed -- clean up temp
+                        let _ = std::fs::remove_file(&temp_target);
+                    }
                 } else {
-                    // 跨盘符 rename 失败时退回复制+删除
+                    // Cross-drive rename failed -- copy+delete (non-atomic fallback)
                     if std::fs::copy(&staged, &target).is_ok() {
                         let _ = std::fs::remove_file(&staged);
                         landed.push(target.file_name().unwrap().to_string_lossy().into_owned());

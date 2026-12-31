@@ -152,9 +152,12 @@ pub async fn upload_chunk(
                 let total = total.ok_or_else(|| {
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 total")
                 })?;
-                let request_id = request_id.as_deref();
+                // T2.4: require request_id -- chunk upload must have a prior request
+                let request_id = request_id.ok_or_else(|| {
+                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 request（报备）")
+                })?;
                 let path = path.as_deref();
-                return save_part(&session, &filename, size, index, total, request_id, path, field).await;
+                return save_part(&session, &filename, size, index, total, Some(&request_id), path, field).await;
             }
             _ => {
                 // 未知字段：读掉并忽略（浏览器可能附加别的表单字段）

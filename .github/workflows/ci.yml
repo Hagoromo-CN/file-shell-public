@@ -1,0 +1,52 @@
+# ci.yml -- minimal CI baseline (PR0)
+# Triggers: pull_request + push to main/develop
+# Steps: checkout -> npm ci + build -> cargo test -> tsc --noEmit -> audit (non-blocking)
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node 20: build frontend (Vite outputs to server/static)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: npm ci + build
+        working-directory: app/web
+        run: |
+          npm ci
+          npm run build
+
+      # Rust: cargo test (server/static must exist from npm build step above)
+      - uses: actions/setup-rust@v1
+        with:
+          rust-version: stable
+      - name: cargo test
+        working-directory: server
+        run: cargo test
+
+      # TypeScript type check
+      - name: tsc --noEmit
+        working-directory: app/web
+        run: npx tsc --noEmit
+
+      # Non-blocking security audits
+      - name: cargo audit
+        working-directory: server
+        continue-on-error: true
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
+      - name: npm audit
+        working-directory: app/web
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high

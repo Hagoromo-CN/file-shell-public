@@ -1,0 +1,13 @@
+# Expected Failures -- Tracking List for v3 Report Blockers
+#
+# CI does NOT parse this file. It is a human-readable tracking list.
+# After each fix lands, delete the matching line and remove #[ignore]
+# from the corresponding test in server/tests/blockers.rs.
+
+## Resolved in PR0: TS type errors
+## Resolved in PR1: 1.1, 1.2, 1.4
+## Resolved in PR2: 2.1, 2.3, 2.4, 2.5
+## Resolved in PR3: 2.9
+## Resolved in PR4: 2.6
+
+# All blockers resolved!

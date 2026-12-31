@@ -10,7 +10,6 @@ import {
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
-import { fetchHotspot } from './lib/api'
 
 // ---- Hotspot Info ----
 function HotspotInfo() {
@@ -719,7 +718,7 @@ export default function App() {
 }
 
 // ---- 角色选择弹层 ----
-function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; onReceiver: () => void; pin: string; T: typeof t.zh }) {
+function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; onReceiver: () => void; pin: string; T: typeof t.zh | typeof t.en }) {
   return (
     <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
       <div className="card p-8 w-96 max-w-[90vw] animate-slide-up">
@@ -753,7 +752,7 @@ function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; o
 
 // ---- PIN 输入弹层 ----
 function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
-  pin: string; setPin: (v: string) => void; error: string; onSubmit: () => void; onBack: () => void; T: typeof t.zh
+  pin: string; setPin: (v: string) => void; error: string; onSubmit: () => void; onBack: () => void; T: typeof t.zh | typeof t.en
 }) {
   return (
     <div className="fixed inset-0 bg-bg/90 flex items-center justify-center z-[100] animate-fade-in">
@@ -773,7 +772,7 @@ function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
 }
 
 // ---- Connect Server (receiver connects to server) ----
-function ConnectServer({ onConnect, T }: { onConnect: (url: string) => void; T: typeof t.zh }) {
+function ConnectServer({ onConnect, T }: { onConnect: (url: string) => void; T: typeof t.zh | typeof t.en }) {
   const [url, setUrl] = useState('')
   return (
     <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">

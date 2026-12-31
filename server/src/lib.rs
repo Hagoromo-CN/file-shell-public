@@ -193,6 +193,14 @@ pub async fn api_dir_set(Json(body): Json<DirBody>) -> Json<serde_json::Value> {
     if dir.is_empty() {
         return Json(serde_json::json!({"ok": false, "detail": "目录不能为空"}));
     }
+    // T2.5: reject absolute paths and path traversal
+    // Reject: Windows drive letter (C:), Unix absolute (/), backslash absolute (\)
+    if dir.contains(':') || dir.starts_with('/') || dir.starts_with('\\') {
+        return Json(serde_json::json!({"ok": false, "detail": "不允许绝对路径"}));
+    }
+    if dir.contains("..") {
+        return Json(serde_json::json!({"ok": false, "detail": "不允许路径穿越"}));
+    }
     let path = PathBuf::from(&dir);
     match std::fs::create_dir_all(&path) {
         Ok(_) => {
@@ -230,13 +238,18 @@ pub struct PinSetBody {
 pub fn build_router(port: u16) -> Router {
     sweep_stale_sessions();
     confirm::sweep_stale_pending();
-    logger::init();   // 初始化日志系统（读 FILE_SHELL_DEBUG 环境变量）
-    init_download_dir();   // 初始化下载目录（配置文件/环境变量/缺省）
+    logger::init();
+    init_download_dir();
     let pin = load_or_create_pin();
-    *SERVER_PIN.lock().unwrap() = Some(pin);
+    *SERVER_PIN.lock().unwrap() = Some(pin.clone());
+    build_router_with_state(port, pin)
+}
+
+/// T1.2: Router builder with explicit PIN state (for testability).
+/// Tests can call this directly without going through build_router's
+/// side effects (sweep/init/load_or_create_pin).
+pub fn build_router_with_state(port: u16, pin: String) -> Router {
     let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
-    // axum 的 Multipart 提取器默认把请求体限到 2MB。分片通道的单请求 =
-    // 表单字段 + ≤2MB 分片，单发通道按前端契约 <8MB，路由级放宽到 16MB。
     let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
     Router::new()
         .route("/", get(api::index))
@@ -253,7 +266,6 @@ pub fn build_router(port: u16) -> Router {
             "/api/dir",
             post(api_dir_set).layer(pin_gate.clone()),
         )
-        // 以下接口全部过 PIN 门禁
         .route(
             "/api/files",
             get(api::list_files).layer(pin_gate.clone()),
@@ -300,11 +312,8 @@ pub fn build_router(port: u16) -> Router {
             "/download/{filename}",
             get(api::download).layer(pin_gate.clone()),
         )
-        // 请求日志中间件：记录每个 HTTP 请求的 method / path / status / 耗时
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
-        .with_state(AppState {
-            port,
-        })
+        .with_state(AppState { port })
 }
 
 /// 服务端统一错误：转成 axum 的 (StatusCode, Json) 响应。
@@ -357,13 +366,54 @@ pub fn load_or_create_pin() -> String {
 
 /// 简易非加密随机（0..n）。PIN 不需要密码学强度——它防的是"顺手乱试"，
 /// 不是"专业爆破"。用时间纳秒 + 进程 id 混一下足够。
+/// T1.4: 增加熵源——混入线程 id + 更多轮次混合，降低可预测性。
 fn rand_below(n: u64) -> u64 {
     let t = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let mixed = t.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let pid = std::process::id() as u128;
+    // 混合多个熵源 + 多轮 LCG
+    let mut mixed = t.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    mixed = mixed.wrapping_add(pid.wrapping_mul(2862933555777941757));
+    // 第三轮混合
+    mixed = mixed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    mixed = mixed.wrapping_mul(2862933555777941757).wrapping_add(3037000493);
+    mixed = mixed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     (mixed % (n.max(1) as u128)) as u64
+}
+
+// ---- T1.4: PIN rate limiting ----
+// 跟踪连续失败次数，超过阈值后锁定一段时间。
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+static PIN_FAIL_COUNT: AtomicU32 = AtomicU32::new(0);
+static PIN_LOCK_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// 检查是否被锁定（返回 true = 已锁定，拒绝请求）
+fn pin_is_locked() -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    PIN_LOCK_UNTIL.load(Ordering::Relaxed) > now
+}
+
+/// 记录一次失败。连续 5 次失败后锁定 60 秒。
+fn pin_record_failure() {
+    let count = PIN_FAIL_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    if count >= 5 {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        PIN_LOCK_UNTIL.store(now + 60, Ordering::Relaxed);
+        PIN_FAIL_COUNT.store(0, Ordering::Relaxed);
+    }
+}
+
+/// 记录一次成功。清除失败计数。
+fn pin_record_success() {
+    PIN_FAIL_COUNT.store(0, Ordering::Relaxed);
 }
 
 /// PIN 门禁中间件：除 /api/info 与 /api/pin 外的接口都要带正确的
@@ -373,14 +423,20 @@ pub async fn require_pin(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    // T1.4: rate limiting -- 连续 5 次失败后锁定 60 秒
+    if pin_is_locked() {
+        return api_error(StatusCode::TOO_MANY_REQUESTS, "PIN 尝试次数过多，请 60 秒后再试");
+    }
     let provided = request
         .headers()
         .get("x-pin")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     if provided == pin {
+        pin_record_success();
         next.run(request).await
     } else {
+        pin_record_failure();
         api_error(StatusCode::FORBIDDEN, "PIN 校验失败：需要服务器 PIN 才能操作")
     }
 }

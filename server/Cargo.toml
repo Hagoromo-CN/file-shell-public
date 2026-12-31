@@ -44,3 +44,9 @@ rustls = "0.23"
 [profile.release]
 # 保留调试符号，出问题时 cargo run --release 也能打栈
 debug = true
+
+# dev 依赖：仅测试用（CI 里 cargo test 需要）
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
