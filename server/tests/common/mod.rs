@@ -3,8 +3,8 @@
 // C3: unified serialization via common::serial() + common::with_env()
 // Guard lives in common (single source), not scattered across test files.
 
-use file_shell::build_router;
 use axum::Router;
+use file_shell::build_router;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use tempfile::TempDir;
@@ -20,6 +20,9 @@ pub fn serial() -> MutexGuard<'static, ()> {
 
 /// Run a test body with env vars set + serial lock held for the entire body.
 /// C3: guard lives for the whole test body, not just setup().
+// C15: shared test helpers -- used by a subset of test files (smoke/blockers/cors/pin_access),
+// not all, so dead_code lint fires when a given test binary doesn't reference them.
+#[allow(dead_code)]
 pub fn with_env<T>(f: impl FnOnce(Router, TempDir, String) -> T) -> T {
     let _g = serial();
     let runtime = TempDir::new().unwrap();
@@ -31,6 +34,8 @@ pub fn with_env<T>(f: impl FnOnce(Router, TempDir, String) -> T) -> T {
 }
 
 /// Build a test router with PIN gate enabled.
+// C15: see #[allow(dead_code)] on with_env (shared helper subset).
+#[allow(dead_code)]
 pub fn test_router() -> Router {
     build_router(0)
 }

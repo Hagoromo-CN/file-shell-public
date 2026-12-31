@@ -7,7 +7,6 @@
 //!   真正的文件写入由后台线程异步完成。channel 满时丢弃（日志不能拖垮主程序）。
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -40,7 +39,10 @@ struct BoundedQueue<T> {
 
 impl<T> BoundedQueue<T> {
     fn new(cap: usize) -> Self {
-        Self { inner: std::sync::Mutex::new(std::collections::VecDeque::new()), cap }
+        Self {
+            inner: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            cap,
+        }
     }
     /// C7: non-blocking push -- returns false when full (caller drops + counts)
     fn try_push(&self, v: T) -> bool {
@@ -83,14 +85,31 @@ fn days_to_date(days: u64) -> (u64, u64, u64) {
     let mut remaining = days;
     loop {
         let dy = if is_leap(y) { 366 } else { 365 };
-        if remaining < dy { break; }
+        if remaining < dy {
+            break;
+        }
         remaining -= dy;
         y += 1;
     }
     let mut m = 1u64;
-    let md = [31, if is_leap(y) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let md = [
+        31,
+        if is_leap(y) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     for &mdays in md.iter() {
-        if remaining < mdays { break; }
+        if remaining < mdays {
+            break;
+        }
         remaining -= mdays;
         m += 1;
     }
@@ -98,7 +117,7 @@ fn days_to_date(days: u64) -> (u64, u64, u64) {
 }
 
 fn is_leap(y: u64) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+    (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400)
 }
 
 /// 初始化日志系统（启动时调用一次）
@@ -124,7 +143,10 @@ pub fn init() {
         LogMsg {
             level: Level::Info,
             event: "日志系统初始化".into(),
-            detail: format!("调试模式已开启（FILE_SHELL_DEBUG），日志目录：{}", log_dir().display()),
+            detail: format!(
+                "调试模式已开启（FILE_SHELL_DEBUG），日志目录：{}",
+                log_dir().display()
+            ),
         }
     } else {
         LogMsg {
@@ -235,7 +257,10 @@ fn rotate(path: &PathBuf) {
 /// Unix 时间戳 → 可读时间（本地时区，chrono Local）
 fn format_unix_ts(secs: u64) -> String {
     use chrono::{TimeZone, Utc};
-    let dt = Utc.timestamp_opt(secs as i64, 0).single().unwrap_or_else(|| Utc.with_ymd_and_hms(1970, 1, 1, 0, 0, 0).unwrap());
+    let dt = Utc
+        .timestamp_opt(secs as i64, 0)
+        .single()
+        .unwrap_or_else(|| Utc.with_ymd_and_hms(1970, 1, 1, 0, 0, 0).unwrap());
     let local = dt.with_timezone(&chrono::Local);
     local.format("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -297,10 +322,17 @@ pub async fn request_log_middleware(
     } else {
         Level::Info
     };
-    log(level, "HTTP", &format!(
-        "{} {} → {} ({:.1}ms)",
-        method, path, status, elapsed.as_secs_f64() * 1000.0
-    ));
+    log(
+        level,
+        "HTTP",
+        &format!(
+            "{} {} → {} ({:.1}ms)",
+            method,
+            path,
+            status,
+            elapsed.as_secs_f64() * 1000.0
+        ),
+    );
 
     response
 }

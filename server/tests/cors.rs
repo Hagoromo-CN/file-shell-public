@@ -9,10 +9,11 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{test_router, serial};
+use common::{serial, test_router};
 use tower::ServiceExt;
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // C15: serial guard intentionally spans await -- short router calls, blocking runtime thread is safe
 async fn cors_cross_origin_pin_forbidden() {
     let _g = serial();
     let runtime = tempfile::TempDir::new().unwrap();
@@ -31,7 +32,11 @@ async fn cors_cross_origin_pin_forbidden() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::FORBIDDEN, "cross-origin /api/pin must 403");
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "cross-origin /api/pin must 403"
+    );
     assert!(
         res.headers().get("access-control-allow-origin").is_none(),
         "cross-origin must not get ACAO header"
@@ -39,6 +44,7 @@ async fn cors_cross_origin_pin_forbidden() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // C15: serial guard intentionally spans await -- short router calls, blocking runtime thread is safe
 async fn cors_same_origin_pin_allowed() {
     let _g = serial();
     let runtime = tempfile::TempDir::new().unwrap();
@@ -57,10 +63,15 @@ async fn cors_same_origin_pin_allowed() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK, "same-origin /api/pin must 200");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "same-origin /api/pin must 200"
+    );
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // C15: serial guard intentionally spans await -- short router calls, blocking runtime thread is safe
 async fn cors_options_preflight_204() {
     let _g = serial();
     let runtime = tempfile::TempDir::new().unwrap();
@@ -81,5 +92,10 @@ async fn cors_options_preflight_204() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NO_CONTENT, "OPTIONS preflight must 204, got {}", res.status());
+    assert_eq!(
+        res.status(),
+        StatusCode::NO_CONTENT,
+        "OPTIONS preflight must 204, got {}",
+        res.status()
+    );
 }

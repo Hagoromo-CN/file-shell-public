@@ -70,6 +70,10 @@ app/src-tauri/installer/
 .apk-sign/*
 !.apk-sign/README.md
 
+# ---- scratch probes (never commit) ----
+.probe-mpsc.rs
+probe_mpsc.rs
+
 # ---- 测试文件 ----
 selftest-test.bin
 .test-srv-out.log

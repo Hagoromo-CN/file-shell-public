@@ -9,13 +9,14 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{test_router, serial};
+use common::{serial, test_router};
 use file_shell::load_or_create_pin;
-use tower::ServiceExt;
 use tempfile::TempDir;
+use tower::ServiceExt;
 
 // C3: serial lock via common
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // C15: serial guard intentionally spans await -- short router calls, blocking runtime thread is safe
 async fn smoke_pin_auth() {
     let _g = serial();
 
@@ -30,7 +31,12 @@ async fn smoke_pin_auth() {
     // Without PIN -> 403
     let res = router
         .clone()
-        .oneshot(Request::builder().uri("/api/files").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/api/files")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN, "no PIN must be 403");
@@ -51,6 +57,7 @@ async fn smoke_pin_auth() {
 
 // C4: manifest sha256 mismatch -> confirm returns ok:false, zero files land
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // C15: serial guard intentionally spans await -- short router calls, blocking runtime thread is safe
 async fn single_file_hash_mismatch_rolls_back() {
     let _g = serial();
     let runtime = TempDir::new().unwrap();
@@ -78,7 +85,9 @@ async fn single_file_hash_mismatch_rolls_back() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let request_id: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let request_id = request_id["request_id"].as_str().unwrap().to_string();
 
@@ -118,11 +127,18 @@ async fn single_file_hash_mismatch_rolls_back() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], false, "hash mismatch must return ok:false");
-    assert!(v["corrupted"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
-        "must report corrupted files");
+    assert!(
+        v["corrupted"]
+            .as_array()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false),
+        "must report corrupted files"
+    );
 
     // 4. downloads must be empty (zero landing)
     let dl = std::env::var("FILE_SHELL_DIR").unwrap();
@@ -135,11 +151,17 @@ async fn single_file_hash_mismatch_rolls_back() {
 fn log_queue_is_bounded() {
     // C7: assert channel capacity is Some(4096), not unbounded
     let cap = file_shell::logger::channel_capacity();
-    assert_eq!(cap, Some(4096), "log channel must be bounded at 4096, got {:?}", cap);
+    assert_eq!(
+        cap,
+        Some(4096),
+        "log channel must be bounded at 4096, got {:?}",
+        cap
+    );
 }
 
 // C9: clipboard expires after 24h TTL
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // C15: serial guard intentionally spans await -- short router calls, blocking runtime thread is safe
 async fn clipboard_expires_after_ttl() {
     let _g = serial();
     let runtime = TempDir::new().unwrap();
@@ -188,7 +210,9 @@ async fn clipboard_expires_after_ttl() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["text"], "", "expired clipboard must return empty text");
     assert!(!cb_file.exists(), "expired clipboard file must be deleted");

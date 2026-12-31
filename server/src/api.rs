@@ -1,12 +1,11 @@
 //! api.rs -- page + info API + single-file upload/download
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use axum::{
-    extract::{Multipart, Path as UrlPath, State},
     body::Body,
+    extract::{Multipart, Path as UrlPath, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -39,7 +38,10 @@ fn file_map() -> &'static HashMap<String, &'static [u8]> {
 
 /// Homepage: serve embedded index.html.
 pub async fn index(State(_state): State<AppState>) -> Response {
-    let bytes = file_map().get("index.html").copied().unwrap_or(b"<!DOCTYPE html><html><body>Loading...</body></html>");
+    let bytes = file_map()
+        .get("index.html")
+        .copied()
+        .unwrap_or(b"<!DOCTYPE html><html><body>Loading...</body></html>");
     let text = String::from_utf8_lossy(bytes).into_owned();
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(
@@ -50,12 +52,18 @@ pub async fn index(State(_state): State<AppState>) -> Response {
 }
 
 /// Serve css/js static resources. Must use embedded, not CDN.
-pub async fn static_files(State(_state): State<AppState>, UrlPath(path): UrlPath<String>) -> Response {
+pub async fn static_files(
+    State(_state): State<AppState>,
+    UrlPath(path): UrlPath<String>,
+) -> Response {
     let clean = path.replace('\\', "/");
     if clean.is_empty() || clean.contains("..") || clean.contains('\0') {
         return api_error(StatusCode::BAD_REQUEST, "invalid path").into_response();
     }
-    let mut media = mime_guess::from_path(&clean).first_or_octet_stream().essence_str().to_string();
+    let mut media = mime_guess::from_path(&clean)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string();
     if media == "text/css" || media == "text/javascript" || media == "text/html" {
         media = format!("{media}; charset=utf-8");
     }
@@ -88,7 +96,10 @@ pub async fn info(State(state): State<AppState>) -> Json<InfoResp> {
     let ips = netinfo::get_local_ips();
     // 外部设备用 External HTTP（端口+1），本地 WebView 用 HTTP（同端口）
     let ext_port = state.port.wrapping_add(1);
-    let urls = ips.iter().map(|ip| format!("http://{ip}:{ext_port}")).collect();
+    let urls = ips
+        .iter()
+        .map(|ip| format!("http://{ip}:{ext_port}"))
+        .collect();
     Json(InfoResp {
         hostname: netinfo::get_hostname(),
         port: state.port,
@@ -119,7 +130,12 @@ pub async fn list_files(State(_state): State<AppState>) -> Result<Json<FilesResp
     let mut items = Vec::new();
     let read = match std::fs::read_dir(crate::download_dir()) {
         Ok(r) => r,
-        Err(_) => return Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, "read dir failed")),
+        Err(_) => {
+            return Err(api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "read dir failed",
+            ))
+        }
     };
     for entry in read.flatten() {
         let path = entry.path();
@@ -142,7 +158,11 @@ pub async fn list_files(State(_state): State<AppState>) -> Result<Json<FilesResp
             mtime,
         });
     }
-    items.sort_by(|a, b| b.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal));
+    items.sort_by(|a, b| {
+        b.mtime
+            .partial_cmp(&a.mtime)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     Ok(Json(FilesResp {
         count: items.len(),
         files: items,
@@ -175,16 +195,20 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
     let mut staged_dir: Option<std::path::PathBuf> = None;
 
     loop {
-        let mut field = match multipart.next_field().await.map_err(|e| {
-            api_error(StatusCode::BAD_REQUEST, &format!("parse form failed: {e}"))
-        })? {
-            Some(f) => f,
-            None => break,
-        };
+        let mut field =
+            match multipart.next_field().await.map_err(|e| {
+                api_error(StatusCode::BAD_REQUEST, &format!("parse form failed: {e}"))
+            })? {
+                Some(f) => f,
+                None => break,
+            };
         let name = field.name().unwrap_or_default().to_string();
         if name == "request" {
             request_id = Some(field.text().await.map_err(|e| {
-                api_error(StatusCode::BAD_REQUEST, &format!("read request failed: {e}"))
+                api_error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("read request failed: {e}"),
+                )
             })?);
             // Create staged_dir lazily once we have request_id
             if staged_dir.is_none() {
@@ -205,7 +229,10 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
             let temp_name = format!(".upload-{}.tmp", safe_name(&filename));
             let temp_path = sdir.join(&temp_name);
             let mut file = std::fs::File::create(&temp_path).map_err(|e| {
-                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("create temp failed: {e}"))
+                api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("create temp failed: {e}"),
+                )
             })?;
             let mut written = 0u64;
             while let Some(chunk) = field.next().await {
@@ -216,7 +243,10 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
                     )
                 })?;
                 std::io::Write::write_all(&mut file, &chunk).map_err(|e| {
-                    api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("write chunk failed: {e}"))
+                    api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("write chunk failed: {e}"),
+                    )
                 })?;
                 written += chunk.len() as u64;
             }
@@ -252,7 +282,10 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
         }
         // Rename temp -> final staged name
         std::fs::rename(&temp_path, &target).map_err(|e| {
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("rename staged failed: {e}"))
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("rename staged failed: {e}"),
+            )
         })?;
         staged.push(target.file_name().unwrap().to_string_lossy().into_owned());
     }
@@ -270,8 +303,8 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
 /// Parse HTTP Range header, e.g. "bytes=0-1023".
 pub fn parse_range(header: &str, file_size: u64) -> Option<(u64, u64)> {
     let header = header.trim();
-    let Some(rest) = header.strip_prefix("bytes=") else { return None };
-    let Some((start_text, end_text)) = rest.split_once('-') else { return None };
+    let rest = header.strip_prefix("bytes=")?;
+    let (start_text, end_text) = rest.split_once('-')?;
     let start: Option<u64> = start_text.parse().ok();
     let end: Option<u64> = end_text.parse().ok();
 
@@ -279,11 +312,10 @@ pub fn parse_range(header: &str, file_size: u64) -> Option<(u64, u64)> {
         (s, e)
     } else if let Some(s) = start {
         (s, file_size.saturating_sub(1))
-    } else if let Some(e) = end {
+    } else {
+        let e = end?;
         let s = file_size.saturating_sub(e.max(1));
         (s, file_size - 1)
-    } else {
-        return None;
     };
 
     if start > end || start >= file_size {
@@ -300,7 +332,11 @@ pub async fn download(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     // T2.2: manual auth -- accept PIN (x-pin header), download token (x-download-token header), or ?dt=<token> query
-    let pin = crate::SERVER_PIN.lock().unwrap().clone().unwrap_or_default();
+    let pin = crate::SERVER_PIN
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_default();
     let provided_pin = headers_req
         .get("x-pin")
         .and_then(|v| v.to_str().ok())
@@ -315,7 +351,11 @@ pub async fn download(
         true
     } else {
         // Token is one-time use and bound to filename
-        let effective_token = if token.is_empty() { &query_token } else { token };
+        let effective_token = if token.is_empty() {
+            &query_token
+        } else {
+            token
+        };
         match crate::validate_download_token(effective_token) {
             Some(bound_name) => bound_name == filename,
             None => false,
@@ -334,21 +374,29 @@ pub async fn download(
     }
 
     let file_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-    let media = mime_guess::from_path(&target).first_or_octet_stream().essence_str().to_string();
+    let media = mime_guess::from_path(&target)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string();
 
     if let Some(range_header) = headers_req.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         if let Some((start, end)) = parse_range(range_header, file_size) {
-            let mut response_headers = headers(vec![
+            let response_headers = headers(vec![
                 ("Accept-Ranges", "bytes".to_string()),
                 ("Content-Range", format!("bytes {start}-{end}/{file_size}")),
                 ("Content-Length", (end - start + 1).to_string()),
                 (
                     "Content-Disposition",
-                    format!("attachment; filename=\"{}\"", target.file_name().unwrap().to_string_lossy()),
+                    format!(
+                        "attachment; filename=\"{}\"",
+                        target.file_name().unwrap().to_string_lossy()
+                    ),
                 ),
                 ("Content-Type", media.clone()),
             ]);
-            let body = axum::body::Body::from_stream(crate::chunked::file_range_reader(target, start, end));
+            let body = axum::body::Body::from_stream(crate::chunked::file_range_reader(
+                target, start, end,
+            ));
             return (StatusCode::PARTIAL_CONTENT, response_headers, body).into_response();
         }
         let mut hdrs = headers(vec![("Content-Range", format!("bytes */{file_size}"))]);
@@ -361,12 +409,15 @@ pub async fn download(
             .into_response();
     }
 
-    let mut response_headers = headers(vec![
+    let response_headers = headers(vec![
         ("Accept-Ranges", "bytes".to_string()),
         ("Content-Type", media.clone()),
         (
             "Content-Disposition",
-            format!("attachment; filename=\"{}\"", target.file_name().unwrap().to_string_lossy()),
+            format!(
+                "attachment; filename=\"{}\"",
+                target.file_name().unwrap().to_string_lossy()
+            ),
         ),
     ]);
     let body = axum::body::Body::from_stream(crate::chunked::file_stream_reader(target));

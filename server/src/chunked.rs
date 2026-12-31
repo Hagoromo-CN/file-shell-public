@@ -35,7 +35,8 @@ fn uploads_dir() -> PathBuf {
 /// session 只允许 UUID 风格字符（十六进制 + 连字符），防止拿它做路径穿越。
 /// 浏览器 crypto.randomUUID() 生成的形如 '3f8a...-....'，长度 36。
 fn session_dir(session: &str) -> Result<PathBuf, Response> {
-    if session.is_empty() || session.len() > 64
+    if session.is_empty()
+        || session.len() > 64
         || !session.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
     {
         return Err(api_error(StatusCode::BAD_REQUEST, "非法的会话标识"));
@@ -86,20 +87,26 @@ pub async fn upload_chunk(
     let mut path: Option<String> = None;
 
     loop {
-        let mut field = match multipart.next_field().await.map_err(|e| {
-            api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}"))
-        })? {
+        let field = match multipart
+            .next_field()
+            .await
+            .map_err(|e| api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}")))?
+        {
             Some(f) => f,
             None => break,
         };
         let name = field.name().unwrap_or_default().to_string();
         match name.as_str() {
-            "session" => session = Some(field.text().await.map_err(|e| {
-                api_error(StatusCode::BAD_REQUEST, &format!("读取 session 失败：{e}"))
-            })?),
-            "filename" => filename = Some(field.text().await.map_err(|e| {
-                api_error(StatusCode::BAD_REQUEST, &format!("读取 filename 失败：{e}"))
-            })?),
+            "session" => {
+                session = Some(field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 session 失败：{e}"))
+                })?)
+            }
+            "filename" => {
+                filename = Some(field.text().await.map_err(|e| {
+                    api_error(StatusCode::BAD_REQUEST, &format!("读取 filename 失败：{e}"))
+                })?)
+            }
             "size" => {
                 let t = field.text().await.map_err(|e| {
                     api_error(StatusCode::BAD_REQUEST, &format!("读取 size 失败：{e}"))
@@ -147,9 +154,8 @@ pub async fn upload_chunk(
                 let filename = filename.ok_or_else(|| {
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 filename")
                 })?;
-                let size = size.ok_or_else(|| {
-                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 size")
-                })?;
+                let size = size
+                    .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 size"))?;
                 let index = index.ok_or_else(|| {
                     api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 index")
                 })?;
@@ -158,14 +164,29 @@ pub async fn upload_chunk(
                 })?;
                 // T2.4: require request_id -- chunk upload must have a prior request
                 let request_id = request_id.ok_or_else(|| {
-                    api_error(StatusCode::BAD_REQUEST, "chunk 之前必须先给 request（报备）")
+                    api_error(
+                        StatusCode::BAD_REQUEST,
+                        "chunk 之前必须先给 request（报备）",
+                    )
                 })?;
                 let path = path.as_deref();
                 // T1.4: owner from x-fs-client header or "unknown"
-                let owner = headers.get("x-fs-client")
+                let owner = headers
+                    .get("x-fs-client")
                     .and_then(|v| v.to_str().ok())
                     .map(|s| s.to_string());
-                return save_part(&session, &filename, size, index, total, Some(&request_id), path, owner.as_deref(), field).await;
+                return save_part(
+                    &session,
+                    &filename,
+                    size,
+                    index,
+                    total,
+                    Some(&request_id),
+                    path,
+                    owner.as_deref(),
+                    field,
+                )
+                .await;
             }
             _ => {
                 // 未知字段：读掉并忽略（浏览器可能附加别的表单字段）
@@ -177,6 +198,10 @@ pub async fn upload_chunk(
 }
 
 /// 把一个分片字段落盘（元数据已解析好）。
+// C15: 9 args > clippy's 7-arg limit. Each field maps 1:1 to a multipart form field
+// (session/filename/size/index/total/request/path/owner/chunk) -- splitting would
+// obscure which form field each parameter serves. Kept explicit on purpose.
+#[allow(clippy::too_many_arguments)]
 async fn save_part(
     session: &str,
     filename: &str,
@@ -193,10 +218,16 @@ async fn save_part(
     }
     // T1.5: quota -- max 4096 chunks, max 8GB total
     if total > 4096 {
-        return Err(api_error(StatusCode::PAYLOAD_TOO_LARGE, "分片数超过上限（4096）"));
+        return Err(api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "分片数超过上限（4096）",
+        ));
     }
     if size > 8 * 1024 * 1024 * 1024 {
-        return Err(api_error(StatusCode::PAYLOAD_TOO_LARGE, "文件大小超过上限（8GB）"));
+        return Err(api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "文件大小超过上限（8GB）",
+        ));
     }
 
     // T1.5: concurrent session limit (max 4 active sessions)
@@ -207,7 +238,10 @@ async fn save_part(
             .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
             .count();
         if active >= 4 {
-            return Err(api_error(StatusCode::TOO_MANY_REQUESTS, "并发会话过多，请等待现有会话完成"));
+            return Err(api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "并发会话过多，请等待现有会话完成",
+            ));
         }
     }
     // 期望的分片大小：除了最后一片，其余都是 CHUNK_SIZE
@@ -217,11 +251,13 @@ async fn save_part(
     );
 
     let sdir = session_dir(session)?;
-    std::fs::create_dir_all(&sdir)
-        .map_err(|e| {
-            crate::logger::log_error("chunked::save_part", &format!("创建会话目录失败：{e}"));
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建会话目录失败：{e}"))
-        })?;
+    std::fs::create_dir_all(&sdir).map_err(|e| {
+        crate::logger::log_error("chunked::save_part", &format!("创建会话目录失败：{e}"));
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("创建会话目录失败：{e}"),
+        )
+    })?;
 
     // 会话元数据写进 meta.json，断点续传时客户端靠 status 接口就能知道还缺哪些片
     let meta_path = sdir.join("meta.json");
@@ -229,7 +265,10 @@ async fn save_part(
         // N8: fail-closed -- new sessions MUST have owner (x-fs-client header)
         let owner = owner.map(|s| s.to_string());
         if owner.is_none() {
-            return Err(api_error(StatusCode::BAD_REQUEST, "新会话必须带 x-fs-client 头（会话归属）"));
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "新会话必须带 x-fs-client 头（会话归属）",
+            ));
         }
         let meta = Meta {
             filename: filename.to_string(),
@@ -240,14 +279,16 @@ async fn save_part(
             path: path.map(|s| s.to_string()),
             owner: owner.map(|s| s.to_string()),
         };
-        std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap())
-            .map_err(|e| {
-                crate::logger::log_error("chunked::save_part", &format!("写元数据失败：{e}"));
-                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写元数据失败：{e}"))
-            })?;
+        std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap()).map_err(|e| {
+            crate::logger::log_error("chunked::save_part", &format!("写元数据失败：{e}"));
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("写元数据失败：{e}"),
+            )
+        })?;
         // 把这个会话挂到报备清单下（confirm 机制：commit 前需接收方确认）
         if let Some(rid) = request_id {
-            crate::confirm::attach_session(rid, session).map_err(|e| e)?;
+            crate::confirm::attach_session(rid, session)?;
         }
     }
 
@@ -256,21 +297,32 @@ async fn save_part(
     // 流式落盘：先收进缓冲再写（分片本身 ≤2MB，内存占用有上界）
     let mut buf = Vec::with_capacity(expected as usize);
     while let Some(chunk) = field.next().await {
-        let chunk = chunk
-            .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读取分片失败：{e}")))?;
+        let chunk = chunk.map_err(|e| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("读取分片失败：{e}"),
+            )
+        })?;
         buf.extend_from_slice(&chunk);
     }
     if buf.len() as u64 != expected {
         return Err(api_error(
             StatusCode::BAD_REQUEST,
-            &format!("分片 {} 大小不符：期望 {} 字节，实际 {} 字节", index, expected, buf.len()),
+            &format!(
+                "分片 {} 大小不符：期望 {} 字节，实际 {} 字节",
+                index,
+                expected,
+                buf.len()
+            ),
         ));
     }
-    std::fs::write(&part, &buf)
-        .map_err(|e| {
-            crate::logger::log_error("chunked::save_part", &format!("写分片失败：{e}"));
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写分片失败：{e}"))
-        })?;
+    std::fs::write(&part, &buf).map_err(|e| {
+        crate::logger::log_error("chunked::save_part", &format!("写分片失败：{e}"));
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("写分片失败：{e}"),
+        )
+    })?;
     Ok(Json(serde_json::json!({ "ok": true, "index": index })))
 }
 
@@ -303,9 +355,10 @@ pub async fn upload_status(
     if !sdir.is_dir() {
         return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
     }
-    let meta: Meta = serde_json::from_slice(&std::fs::read(sdir.join("meta.json")).map_err(|_| {
-        api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏")
-    })?)
+    let meta: Meta = serde_json::from_slice(
+        &std::fs::read(sdir.join("meta.json"))
+            .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?,
+    )
     .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?;
 
     // T1.4: owner verification -- different owner gets 404 (not 403, to not leak existence)
@@ -351,48 +404,73 @@ pub struct CommitResp {
 
 /// commit 走 multipart 表单（字段都是文本，没有文件附件）。
 pub async fn upload_commit(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     headers: axum::http::HeaderMap,
     multipart: Multipart,
 ) -> Result<Json<CommitResp>, Response> {
     let form = parse_commit_form(multipart).await?;
-    let CommitForm { session, filename, size, total, sha256 } = form;
+    let CommitForm {
+        session,
+        filename,
+        size,
+        total,
+        sha256,
+    } = form;
 
     let sdir = session_dir(&session)?;
     if !sdir.is_dir() {
         return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
     }
-    let meta: Meta = serde_json::from_slice(&std::fs::read(sdir.join("meta.json")).map_err(|_| {
-        api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏")
-    })?)
+    let meta: Meta = serde_json::from_slice(
+        &std::fs::read(sdir.join("meta.json"))
+            .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?,
+    )
     .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "会话元数据损坏"))?;
 
     // T1.4: owner verification
     if let Some(owner) = &meta.owner {
-        let client = headers.get("x-fs-client").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let client = headers
+            .get("x-fs-client")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
         if owner != client {
             return Err(api_error(StatusCode::NOT_FOUND, "会话不存在或已结束"));
         }
     }
     if meta.size != size || meta.total != total {
-        return Err(api_error(StatusCode::BAD_REQUEST, "会话元数据与提交参数不一致"));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "会话元数据与提交参数不一致",
+        ));
     }
 
     // T2.2: confirm gate -- request_id is MANDATORY (not optional)
     let request_id = meta.request.as_ref().ok_or_else(|| {
-        api_error(StatusCode::BAD_REQUEST, "分片会话必须关联报备请求（request_id）")
+        api_error(
+            StatusCode::BAD_REQUEST,
+            "分片会话必须关联报备请求（request_id）",
+        )
     })?;
     crate::confirm::check_request_status(request_id)?;
 
     // 校验：分片数量、每片大小都要和 meta 对得上
     for i in 0..total {
         let part = sdir.join(format!("p{i:04}.part"));
-        let expected = std::cmp::min(CHUNK_SIZE as u64, size.saturating_sub(i as u64 * CHUNK_SIZE as u64));
+        let expected = std::cmp::min(
+            CHUNK_SIZE as u64,
+            size.saturating_sub(i as u64 * CHUNK_SIZE as u64),
+        );
         let Ok(meta_part) = std::fs::metadata(&part) else {
-            return Err(api_error(StatusCode::BAD_REQUEST, &format!("分片 {} 缺失", i)));
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                &format!("分片 {} 缺失", i),
+            ));
         };
         if meta_part.len() != expected {
-            return Err(api_error(StatusCode::BAD_REQUEST, &format!("分片 {} 大小不符", i)));
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                &format!("分片 {} 大小不符", i),
+            ));
         }
     }
 
@@ -404,26 +482,44 @@ pub async fn upload_commit(
     };
     let mut out = std::fs::File::create(&target).map_err(|e| {
         crate::logger::log_error("chunked::upload_commit", &format!("创建目标文件失败：{e}"));
-        api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("创建目标文件失败：{e}"))
+        api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("创建目标文件失败：{e}"),
+        )
     })?;
     use std::io::{Read, Write};
     let mut buf = vec![0u8; CHUNK];
     for i in 0..total {
         let mut part = std::fs::File::open(sdir.join(format!("p{i:04}.part"))).map_err(|e| {
-            crate::logger::log_error("chunked::upload_commit", &format!("打开分片 {} 失败：{e}", i));
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("打开分片 {} 失败：{e}", i))
+            crate::logger::log_error(
+                "chunked::upload_commit",
+                &format!("打开分片 {} 失败：{e}", i),
+            );
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("打开分片 {} 失败：{e}", i),
+            )
         })?;
         loop {
             let read = part.read(&mut buf).map_err(|e| {
-                crate::logger::log_error("chunked::upload_commit", &format!("读分片 {} 失败：{e}", i));
-                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读分片 {} 失败：{e}", i))
+                crate::logger::log_error(
+                    "chunked::upload_commit",
+                    &format!("读分片 {} 失败：{e}", i),
+                );
+                api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("读分片 {} 失败：{e}", i),
+                )
             })?;
             if read == 0 {
                 break;
             }
             out.write_all(&buf[..read]).map_err(|e| {
                 crate::logger::log_error("chunked::upload_commit", &format!("写目标文件失败：{e}"));
-                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("写目标文件失败：{e}"))
+                api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("写目标文件失败：{e}"),
+                )
             })?;
         }
     }
@@ -435,14 +531,22 @@ pub async fn upload_commit(
             use sha2::{Digest, Sha256};
             let mut hasher = Sha256::new();
             let mut f = std::fs::File::open(&target).map_err(|e| {
-                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("打开目标文件失败：{e}"))
+                api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("打开目标文件失败：{e}"),
+                )
             })?;
             let mut buf = vec![0u8; CHUNK];
             loop {
                 let read = std::io::Read::read(&mut f, &mut buf).map_err(|e| {
-                    api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("读目标文件失败：{e}"))
+                    api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("读目标文件失败：{e}"),
+                    )
                 })?;
-                if read == 0 { break; }
+                if read == 0 {
+                    break;
+                }
                 hasher.update(&buf[..read]);
             }
             hasher.finalize().to_vec()
@@ -454,10 +558,12 @@ pub async fn upload_commit(
             // C5: include expected/actual prefixes for debugging
             return Err(api_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                &format!("SHA-256 校验失败 (expected: {}…, actual: {}…)",
+                &format!(
+                    "SHA-256 校验失败 (expected: {}…, actual: {}…)",
                     &expected_sha[..8.min(expected_sha.len())],
-                    &actual_hex[..8.min(actual_hex.len())]),
-        ));
+                    &actual_hex[..8.min(actual_hex.len())]
+                ),
+            ));
         }
     }
 
@@ -488,25 +594,32 @@ async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Respo
     let mut size = None;
     let mut total = None;
     let mut sha256 = None;
-    while let Some(field) = multipart.next_field().await.map_err(|e| {
-        api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}"))
-    })? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| api_error(StatusCode::BAD_REQUEST, &format!("解析表单失败：{e}")))?
+    {
         let name = field.name().unwrap_or_default().to_string();
-        let text = field.text().await.map_err(|e| {
-            api_error(StatusCode::BAD_REQUEST, &format!("读取 {} 失败：{e}", name))
-        })?;
+        let text = field
+            .text()
+            .await
+            .map_err(|e| api_error(StatusCode::BAD_REQUEST, &format!("读取 {} 失败：{e}", name)))?;
         match name.as_str() {
             "session" => session = Some(text),
             "filename" => filename = Some(text),
             "size" => {
-                size = Some(text.trim().parse::<u64>().map_err(|_| {
-                    api_error(StatusCode::BAD_REQUEST, "size 不合法")
-                })?);
+                size = Some(
+                    text.trim()
+                        .parse::<u64>()
+                        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "size 不合法"))?,
+                );
             }
             "total" => {
-                total = Some(text.trim().parse::<u32>().map_err(|_| {
-                    api_error(StatusCode::BAD_REQUEST, "total 不合法")
-                })?);
+                total = Some(
+                    text.trim()
+                        .parse::<u32>()
+                        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "total 不合法"))?,
+                );
             }
             "sha256" => sha256 = Some(text),
             _ => {}
@@ -543,7 +656,9 @@ pub fn file_range_reader(
 }
 
 /// 整文件按块流式读（完整下载用，不整体载入内存）。
-pub fn file_stream_reader(path: PathBuf) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send + 'static {
+pub fn file_stream_reader(
+    path: PathBuf,
+) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send + 'static {
     async_stream_blocking_read(path, 0, u64::MAX)
 }
 

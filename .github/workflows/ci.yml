@@ -38,10 +38,16 @@ jobs:
         working-directory: server
         run: cargo test
 
+      # C15: clippy blocking (verified locally: 0 errors, 0 warnings)
       - name: cargo clippy
         working-directory: server
-        continue-on-error: true   # C15: local toolchain lacks clippy component; promote to blocking once verified locally
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
+
+      # C15.3: fmt check -- first round continue-on-error, next round blocking
+      - name: cargo fmt --check
+        working-directory: server
+        continue-on-error: true
+        run: cargo fmt --check
 
       # TypeScript type check
       - name: tsc --noEmit
