@@ -325,10 +325,11 @@ pub async fn upload_commit(
         return Err(api_error(StatusCode::BAD_REQUEST, "会话元数据与提交参数不一致"));
     }
 
-    // confirm 门禁：报备的请求必须已被接收方确认，才允许拼接落盘
-    if let Some(request_id) = &meta.request {
-        crate::confirm::check_request_status(request_id)?;
-    }
+    // T2.2: confirm gate -- request_id is MANDATORY (not optional)
+    let request_id = meta.request.as_ref().ok_or_else(|| {
+        api_error(StatusCode::BAD_REQUEST, "分片会话必须关联报备请求（request_id）")
+    })?;
+    crate::confirm::check_request_status(request_id)?;
 
     // 校验：分片数量、每片大小都要和 meta 对得上
     for i in 0..total {

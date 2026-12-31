@@ -308,8 +308,15 @@ pub async fn download(
         .get("x-download-token")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let authed = (provided_pin == pin && !pin.is_empty())
-        || crate::validate_download_token(token);
+    let authed = if !pin.is_empty() && provided_pin == pin {
+        true
+    } else {
+        // Token is one-time use and bound to filename
+        match crate::validate_download_token(token) {
+            Some(bound_name) => bound_name == filename,
+            None => false,
+        }
+    };
     if !authed {
         return api_error(StatusCode::FORBIDDEN, "PIN 或下载 token 校验失败");
     }

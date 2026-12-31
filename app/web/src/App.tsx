@@ -6,7 +6,7 @@ import { SpeedGauge } from './components/SpeedGauge'
 import {
   fetchInfo, fetchPin, fetchFiles, fetchPending, confirmRequest,
   requestUpload, setPin, setDir, fetchLogs, sendClipboard, fetchClipboard,
-  currentPin, fsFetch, setBaseUrl,
+  currentPin, fsFetch, setBaseUrl, fetchDownloadToken,
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
@@ -281,7 +281,7 @@ export default function App() {
     for (let i = 0; i < total; i++) {
       const blob = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size))
       const form = new FormData()
-      form.append('session', `chunk_${Date.now()}`)
+      form.append('session', Date.now().toString(36))
       form.append('request', requestId)
       form.append('filename', file.name)
       form.append('path', path || '')
@@ -606,7 +606,19 @@ export default function App() {
                     <p className="text-sm truncate">{f.name}</p>
                     <p className="text-xs text-muted">{f.size_text} · {timeAgo(f.mtime)}</p>
                   </div>
-                  <a href={`/download/${encodeURIComponent(f.name)}`} download={f.name} className="text-xs px-2 py-1 border border-line rounded hover:bg-card-3">{T.download}</a>
+                  <Button variant="ghost" small onClick={async () => {
+                    try {
+                      const { token } = await fetchDownloadToken(`${encodeURIComponent(f.name)}`)
+                      const resp = await fsFetch(`/download/${encodeURIComponent(f.name)}`, { headers: { 'x-download-token': token } })
+                      if (!resp.ok) { showToast('下载失败', 'err'); return }
+                      const blob = await resp.blob()
+                      const url = URL.createObjectURL(blob)
+                      const a = document.createElement('a')
+                      a.href = url; a.download = f.name; a.click()
+                      URL.revokeObjectURL(url)
+                      showToast('下载成功', 'ok')
+                    } catch { showToast('下载失败', 'err') }
+                  }}>{T.download}</Button>
                 </div>
               ))}
             </div>

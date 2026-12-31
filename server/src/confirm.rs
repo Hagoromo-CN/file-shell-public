@@ -78,6 +78,10 @@ pub async fn upload_request(State(_state): State<AppState>, Json(body): Json<Req
         if f.name.trim().is_empty() || f.size == 0 {
             return Err(api_error(StatusCode::BAD_REQUEST, "文件名或大小不合法"));
         }
+        // T2.1: fail-closed -- reject filenames with path separators or traversal
+        if f.name.contains('/') || f.name.contains('\\') || f.name.contains("..") {
+            return Err(api_error(StatusCode::BAD_REQUEST, "文件名含非法字符"));
+        }
         // 哈希必须是 64 位十六进制（防注入进日志/清单的任意字符）
         if let Some(h) = &f.sha256 {
             if h.len() != 64 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
