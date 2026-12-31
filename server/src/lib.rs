@@ -238,6 +238,39 @@ pub struct DirBody {
     dir: String,
 }
 
+/// T3.1: Server-side directory browser. GET /api/dir/list?path=<abs>
+/// Only on local router, PIN required, navigable within allow_root.
+pub async fn api_dir_list(
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<serde_json::Value>, Response> {
+    let path_str = params.get("path").cloned().unwrap_or_default();
+    let path = PathBuf::from(&path_str);
+    let root = allow_root();
+
+    // T3.1: must be under allow_root
+    if !path.starts_with(&root) {
+        return Err(api_error(StatusCode::FORBIDDEN, "目录不在允许范围内"));
+    }
+
+    // List subdirectories
+    let mut dirs = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&path) {
+        for entry in entries.flatten() {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                dirs.push(name);
+            }
+        }
+    }
+    dirs.sort();
+    Ok(Json(serde_json::json!({
+        "path": path_str,
+        "parent": path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+        "dirs": dirs,
+        "root": root.to_string_lossy().to_string(),
+    })))
+}
+
 /// 设置服务器 PIN（/api/pin/set POST）：6 位数字，写盘 + 更新全局。
 pub async fn api_pin_set(Json(body): Json<PinSetBody>) -> Json<serde_json::Value> {
     let pin = body.pin.trim().to_string();
@@ -297,6 +330,10 @@ pub fn build_router_with_state(port: u16, pin: String) -> Router {
         .route(
             "/api/dir",
             post(api_dir_set).layer(pin_gate.clone()),
+        )
+        .route(
+            "/api/dir/list",
+            get(api_dir_list).layer(pin_gate.clone()),
         )
         .route(
             "/api/files",
