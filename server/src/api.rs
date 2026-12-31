@@ -170,7 +170,9 @@ pub fn human_size(num: u64) -> String {
 /// Receive file (confirm mechanism: stage first, receiver confirms before landing).
 pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>, Response> {
     let mut request_id: Option<String> = None;
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    // T3.2: stream files to temp files on disk -- no full buffering
+    let mut files: Vec<(String, std::path::PathBuf, u64)> = Vec::new();
+    let mut staged_dir: Option<std::path::PathBuf> = None;
 
     loop {
         let mut field = match multipart.next_field().await.map_err(|e| {
@@ -184,12 +186,28 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
             request_id = Some(field.text().await.map_err(|e| {
                 api_error(StatusCode::BAD_REQUEST, &format!("read request failed: {e}"))
             })?);
+            // Create staged_dir lazily once we have request_id
+            if staged_dir.is_none() {
+                if let Some(ref rid) = request_id {
+                    staged_dir = crate::confirm::require_pending_dir(rid).ok();
+                }
+            }
         } else if name == "files" {
             let filename = match field.file_name() {
                 Some(n) => n.to_string(),
                 None => continue,
             };
-            let mut buf = Vec::new();
+            // T3.2: stream directly to disk -- no full-file buffering
+            // Create staged_dir if not yet available (request_id may come after files)
+            let sdir = staged_dir.clone().ok_or_else(|| {
+                api_error(StatusCode::BAD_REQUEST, "request id must come before files")
+            })?;
+            let temp_name = format!(".upload-{}.tmp", safe_name(&filename));
+            let temp_path = sdir.join(&temp_name);
+            let mut file = std::fs::File::create(&temp_path).map_err(|e| {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("create temp failed: {e}"))
+            })?;
+            let mut written = 0u64;
             while let Some(chunk) = field.next().await {
                 let chunk = chunk.map_err(|e| {
                     api_error(
@@ -197,9 +215,13 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
                         &format!("read upload data failed: {e}"),
                     )
                 })?;
-                buf.extend_from_slice(&chunk);
+                std::io::Write::write_all(&mut file, &chunk).map_err(|e| {
+                    api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("write chunk failed: {e}"))
+                })?;
+                written += chunk.len() as u64;
             }
-            files.push((filename, buf));
+            drop(file);
+            files.push((filename, temp_path, written));
         } else {
             let _ = field.text().await;
         }
@@ -214,8 +236,9 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
 
     let staged_dir = crate::confirm::require_pending_dir(&request_id)?;
 
+    // Rename temp files -> final staged names (with dedup)
     let mut staged = Vec::new();
-    for (filename, data) in files {
+    for (filename, temp_path, _size) in files {
         let name = safe_name(&filename);
         let mut target = staged_dir.join(&name);
         let mut index = 1u32;
@@ -227,8 +250,9 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
             target = staged_dir.join(format!("{}({}){}", stem, index, suffix));
             index += 1;
         }
-        std::fs::write(&target, &data).map_err(|e| {
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("write staged failed: {e}"))
+        // Rename temp -> final staged name
+        std::fs::rename(&temp_path, &target).map_err(|e| {
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("rename staged failed: {e}"))
         })?;
         staged.push(target.file_name().unwrap().to_string_lossy().into_owned());
     }
