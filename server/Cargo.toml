@@ -37,7 +37,7 @@ include_dir = "0.7"
 # 时区感知时间戳（chrono Local）
 chrono = "0.4"
 # TLS/SSL 加密（App 间配对，外部连接用 HTTPS）
-rcgen = "0.13"
+rcgen = "0.14"
 tokio-rustls = "0.26"
 rustls = "0.23"
 
