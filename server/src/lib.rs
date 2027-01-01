@@ -806,8 +806,18 @@ pub async fn require_pin(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let ip = client_ip(&request);
+    let provided = request
+        .headers()
+        .get("x-pin")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
 
-    // U2: 全局窗口在前 —— 换 IP 也绕不过全局阈值
+    // U2.2: 先做常量时间比较 —— 锁定只作用于"失败"，永不挡住持正确 PIN 的合法客户端。
+    if pin_eq(provided, pin) {
+        pin_record_success_ip(&ip);
+        return next.run(request).await;
+    }
+    // U2: 全局窗口 —— 换 IP 也绕不过全局阈值
     if pin_global_locked() {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -821,30 +831,12 @@ pub async fn require_pin(
             "PIN 尝试次数过多，请 60 秒后再试",
         );
     }
-    let provided = request
-        .headers()
-        .get("x-pin")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    // T1.4: constant-time comparison (prevents timing attacks)
-    if provided.len() == pin.len()
-        && provided
-            .as_bytes()
-            .iter()
-            .zip(pin.as_bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
-    {
-        pin_record_success_ip(&ip);
-        next.run(request).await
-    } else {
-        pin_record_failure_ip(&ip);
-        pin_record_global_failure();
-        api_error(
-            StatusCode::FORBIDDEN,
-            "PIN 校验失败：需要服务器 PIN 才能操作",
-        )
-    }
+    pin_record_failure_ip(&ip);
+    pin_record_global_failure();
+    api_error(
+        StatusCode::FORBIDDEN,
+        "PIN 校验失败：需要服务器 PIN 才能操作",
+    )
 }
 
 /// 全局 PIN（启动时初始化；/api/pin/set 可运行时修改 —— 用 Mutex
