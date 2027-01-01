@@ -655,6 +655,59 @@ fn pin_fails() -> &'static Mutex<HashMap<String, (u32, u64)>> {
     PIN_FAILS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// U2: 全局失败窗口 —— 防"每个请求换一个 IP"绕过 per-IP 锁定
+static PIN_GLOBAL: Mutex<(u32, u64)> = Mutex::new((0, 0)); // (count, window_start)
+const PIN_GLOBAL_MAX: u32 = 20;
+const PIN_GLOBAL_WINDOW_SECS: u64 = 60;
+const PIN_GLOBAL_LOCK_SECS: u64 = 30;
+
+/// U2: 卡内形态为 now_secs() -> u64；本文件已有 now_secs() -> f64（clipboard/confirm 在用），
+/// 故改名 now_secs_u64，语义与卡的助手完全一致（返回 Unix 秒）。
+fn now_secs_u64() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 全局是否处于锁定窗口
+fn pin_global_locked() -> bool {
+    let g = PIN_GLOBAL.lock().unwrap();
+    g.0 >= PIN_GLOBAL_MAX && now_secs_u64() < g.1 + PIN_GLOBAL_LOCK_SECS
+}
+
+/// 记录一次全局失败（窗口过期自动重置）
+fn pin_record_global_failure() {
+    let now = now_secs_u64();
+    let mut g = PIN_GLOBAL.lock().unwrap();
+    if now >= g.1 + PIN_GLOBAL_WINDOW_SECS {
+        *g = (0, now);
+    }
+    g.0 += 1;
+    if g.0 == PIN_GLOBAL_MAX {
+        g.1 = now;
+        logger::log(
+            logger::Level::Info,
+            "PIN 全局失败达到阈值",
+            &format!("count={}", g.0),
+        );
+    }
+}
+
+/// 清空限速状态（供 sweep 与测试使用）
+pub fn reset_pin_limits() {
+    pin_fails().lock().unwrap().clear();
+    *PIN_GLOBAL.lock().unwrap() = (0, 0);
+}
+
+/// U2: sweep 用 —— 清理已过期的 per-IP 条目，防伪造 IP 造成 map 无界增长
+fn purge_pin_fails() {
+    let now = now_secs_u64();
+    let mut fails = pin_fails().lock().unwrap();
+    // 只保留"仍在锁定窗口内"或"仍有失败计数"的条目
+    fails.retain(|_, (count, lock_until)| *count > 0 || now < *lock_until);
+}
+
 /// Check if IP is locked out. Returns true = locked.
 fn pin_check_locked(ip: &str) -> bool {
     let now = SystemTime::now()
@@ -702,6 +755,24 @@ pub fn pin_eq(a: &str, b: &str) -> bool {
         == 0
 }
 
+/// U2: 唯一 IP 来源（tags: 供 require_pin 与 /download 共用）。
+/// 只信 ConnectInfo；取不到时用固定键（Tauri/测试/回环）。
+/// 禁止读 x-forwarded-for —— 服务直连，无反向代理，该头不可信。
+pub fn ip_of(connect: Option<axum::extract::ConnectInfo<SocketAddr>>) -> String {
+    connect
+        .map(|ci| ci.0.ip().to_string())
+        .unwrap_or_else(|| "loopback".to_string())
+}
+
+fn client_ip(request: &axum::extract::Request) -> String {
+    ip_of(
+        request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<SocketAddr>>()
+            .cloned(),
+    )
+}
+
 /// PIN 门禁中间件：除 /api/info 与 /api/pin 外的接口都要带正确的
 /// `x-pin` 请求头，否则 403。T1.4: per-IP rate limiting + constant-time compare + fail-closed.
 pub async fn require_pin(
@@ -709,21 +780,16 @@ pub async fn require_pin(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    // Extract client IP
-    let ip = request
-        .extensions()
-        .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip().to_string())
-        .or_else(|| {
-            request
-                .headers()
-                .get("x-forwarded-for")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.split(',').next().unwrap_or("unknown").trim().to_string())
-        })
-        .unwrap_or_else(|| "unknown".to_string());
+    let ip = client_ip(&request);
 
-    // T1.4: per-IP rate limiting -- 5 consecutive failures lock for 60s
+    // U2: 全局窗口在前 —— 换 IP 也绕不过全局阈值
+    if pin_global_locked() {
+        return api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "PIN 尝试次数过多，请稍后再试",
+        );
+    }
+    // U2: per-IP 锁定
     if pin_check_locked(&ip) {
         return api_error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -748,6 +814,7 @@ pub async fn require_pin(
         next.run(request).await
     } else {
         pin_record_failure_ip(&ip);
+        pin_record_global_failure();
         api_error(
             StatusCode::FORBIDDEN,
             "PIN 校验失败：需要服务器 PIN 才能操作",
@@ -919,6 +986,7 @@ pub async fn run(port: u16) {
                 confirm::sweep_stale_pending();
                 sweep_download_tokens();
                 sweep_staging();
+                purge_pin_fails();
             }
         });
     }
@@ -954,12 +1022,22 @@ pub async fn run(port: u16) {
     let ext_app = build_external_router(port);
 
     let http_task = tokio::spawn(async move {
-        axum::serve(http_listener, http_app).await.ok();
+        axum::serve(
+            http_listener,
+            http_app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .ok();
     });
 
     let ext_task = ext_listener.map(|listener| {
         tokio::spawn(async move {
-            axum::serve(listener, ext_app).await.ok();
+            axum::serve(
+                listener,
+                ext_app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .ok();
         })
     });
 
