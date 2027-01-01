@@ -171,16 +171,15 @@ export default function App() {
     let consecutiveFailures = 0
     const load = async () => {
       try {
-        // C13: single heartbeat -- Promise.all of all polls
-        const [info, filesData, pendingData, clip] = await Promise.all([
-          fetchInfo(),
-          fetchFiles(),
-          fetchPending(),
-          fetchClipboard(),
-        ])
+        // T01: 先判 mode 再取数 —— external 页面没有 /api/files，
+        //     并发 Promise.all 会让 fetchFiles 的 404（或兜底前的 throw）打断整轮
+        const info = await fetchInfo()
         setInfo(info)
-        // T01b: 按 mode 判定外部页面（不再靠 baseUrl 猜）
-        setExtPage(info.mode === 'external')
+        const external = info.mode === 'external'
+        setExtPage(external)
+        const filesData = external ? { count: 0, files: [] as FileItem[] } : await fetchFiles()
+        const pendingData = await fetchPending()
+        const clip = await fetchClipboard()
         setFiles(filesData.files)
         const filtered = pendingData.requests.filter(r => !selfRequestIds.current.has(r.id))
         setPending(filtered.length ? filtered[filtered.length - 1] : null)
@@ -257,8 +256,14 @@ export default function App() {
     sessionStorage.setItem('fs_pin', pinInput)
     try {
       const ok = await authCheck()
-      if (ok) { setDisplayPin(pinInput); setRole('receiver') }
-      else { setPinError('PIN 不正确') }
+      if (ok) {
+        setDisplayPin(pinInput)
+        setRole('receiver')
+        // T02: 本页由 external 服务器提供（同源）时，地址就是 location.origin，不再让用户手抄
+        //     兜底：轮询的 info 可能还没到（首屏 1s 内），先补一次 fetchInfo
+        const i = info ?? (await fetchInfo())
+        if (i.mode === 'external') setServerUrl(window.location.origin)
+      } else { setPinError('PIN 不正确') }
     } catch { setPinError('网络错误') }
   }
 
@@ -531,8 +536,12 @@ export default function App() {
   // ---- 渲染 ----
   if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={displayPin} T={T} />
   if (role === 'receiver' && !sessionStorage.getItem('fs_pin')) return <PinOverlay pin={pinInput} setPin={setPinInput} error={pinError} onSubmit={submitPin} onBack={() => setRole('role')} T={T} />
-  // 接收端：还没连上服务器 → 显示连接界面
-  if (role === 'receiver' && !serverUrl) return <ConnectServer onConnect={connectServer} T={T} />
+  // T03-A: 跨源接收已被浏览器预检挡住（cors_external 无 ACAO），本机只做发送。
+  // 接收请在手机浏览器直接打开下面这个地址，同源访问即可。
+  if (role === 'receiver' && !serverUrl) {
+    if (info?.mode === 'external') return null            // 同源外部页：由 T02 设好地址，不渲染任何输入
+    return <BrowserOnlyNotice url={`http://${info?.ips?.[0] ?? '<本机IP>'}:${(info?.port ?? 8765) + 1}`} T={T} />
+  }
 
   return (
     <div className="min-h-screen bg-bg text-text">
@@ -549,8 +558,8 @@ export default function App() {
             </div>
             <div className="flex items-center gap-2 mt-0.5">
               <span className={`inline-block w-2 h-2 rounded-full ${netDown ? 'bg-err' : 'bg-ok'}`} />
-              <p className="text-xs text-muted">{info ? `${info.hostname} · ${info.port}` : '...'}</p>
-              {netDown && <p className="text-xs text-err">{T.netErr}</p>}
+              <p className="text-xs text-muted">{info ? `${info.hostname ?? '外部设备'} · ${info.port}` : '...'}</p>
+              {netDown && <p className="text-xs text-err" data-testid="net-error">{T.netErr}</p>}
             </div>
           </div>
         </div>
@@ -670,7 +679,7 @@ export default function App() {
           )}
           {queue.length > 0 && (
             <div className="flex gap-2 mt-3">
-              <Button onClick={sendFiles} disabled={sending}>{sending ? T.sending : T.send}</Button>
+              <Button data-testid="send-btn" onClick={sendFiles} disabled={sending}>{sending ? T.sending : T.send}</Button>
               <Button variant="ghost" onClick={() => setQueue([])} disabled={sending}>{T.clear}</Button>
             </div>
           )}
@@ -741,7 +750,7 @@ export default function App() {
                       a.click()
                       showToast('下载已触发', 'ok')
                     } catch { showToast('下载失败', 'err') }
-                  }}>{T.download}</Button>
+                  }} data-testid="download-btn">{T.download}</Button>
                 </div>
               ))}
             </div>
@@ -754,7 +763,7 @@ export default function App() {
       <footer className="border-t border-line bg-card px-5 py-2 flex items-center justify-between">
         <span className="text-xs text-muted">{T.dataNote}</span>
         {/* T01c: 外部页面不显示控制台 */}
-        {!extPage && <Button variant="ghost" small onClick={() => setConsoleOpen(!consoleOpen)}>📋 {T.console}</Button>}
+        {!extPage && <Button variant="ghost" small data-testid="console-entry" onClick={() => setConsoleOpen(!consoleOpen)}>📋 {T.console}</Button>}
       </footer>
       {/* T01c: 外部页面不显示控制台面板 */}
       {!extPage && consoleOpen && (
@@ -900,7 +909,7 @@ function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; o
               </div>
             </div>
           </button>
-          <button onClick={onReceiver} className="w-full border border-line text-text rounded-xl px-4 py-4 text-left hover:bg-card-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
+          <button onClick={onReceiver} data-testid="role-receiver" className="w-full border border-line text-text rounded-xl px-4 py-4 text-left hover:bg-card-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
             <div className="flex items-center gap-3">
               <span className="text-2xl">📱</span>
               <div>
@@ -926,11 +935,33 @@ function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
         <h2 className="text-lg font-bold mb-2">🔒 {T.enterPin}</h2>
         <p className="text-xs text-muted mb-4">{T.pinHint}</p>
         <Input type="password" inputMode="numeric" maxLength={6} placeholder="••••••" value={pin}
+          data-testid="pin-input"
           onChange={e => setPin(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onSubmit() }} autoFocus />
         {error && <p className="text-xs text-err mt-2">{error}</p>}
         <div className="flex gap-2 mt-4">
           <Button variant="ghost" onClick={onBack}>{T.back}</Button>
-          <Button onClick={onSubmit}>{T.enter}</Button>
+          <Button data-testid="pin-submit" onClick={onSubmit}>{T.enter}</Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---- T03-A: Tauri 接收端提示（跨源不可达，只给地址 + 复制，不发请求） ----
+function BrowserOnlyNotice({ url, T }: { url: string; T: typeof t.zh | typeof t.en }) {
+  return (
+    <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
+      <div className="card p-8 w-96 max-w-[90vw] animate-slide-up" style={{ borderColor: '#f0a829' }}>
+        <h2 className="text-lg font-bold mb-2">📱 {T.receiver}</h2>
+        <p className="text-sm text-muted mb-4">{T.connectServerHint}</p>
+        <p className="text-xs text-muted break-all bg-card-2 border border-line rounded-lg px-3 py-2" data-testid="browser-only-notice">{url}</p>
+        <div className="flex gap-2 mt-4">
+          <Button
+            variant="ghost"
+            onClick={() => { navigator.clipboard?.writeText(url); showToast('已复制', 'ok') }}
+          >
+            {T.copy}
+          </Button>
         </div>
       </div>
     </div>
@@ -946,6 +977,7 @@ function ConnectServer({ onConnect, T }: { onConnect: (url: string) => void; T: 
         <h2 className="text-lg font-bold mb-2">📱 {T.receiver}</h2>
         <p className="text-sm text-muted mb-4">{T.connectServerHint}</p>
         <Input
+          data-testid="connect-server-url"
           placeholder={T.serverUrlPlaceholder}
           value={url}
           onChange={e => setUrl(e.target.value)}

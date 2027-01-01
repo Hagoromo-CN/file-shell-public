@@ -27,4 +27,9 @@ fi
 # T08: /api/auth/check 必须同时存在于两个 router
 [ "$(grep -c '"/api/auth/check"' server/src/lib.rs)" -ge 2 ] || { echo "FAIL: /api/auth/check missing in a router" >&2; exit 1; }
 
+# T01: 轮询不得在 Promise.all 里并发 fetchFiles（external 404 会打断整轮）
+if sed -n '/const info, filesData\|const \[info, filesData/,/fetchClipboard()/p' app/web/src/App.tsx | grep -q "fetchFiles()"; then
+  echo "FAIL: 轮询仍在并发 fetchFiles（external 404 会打断整轮）" >&2; exit 1
+fi
+
 [ "$fail" -eq 0 ] && echo "frontend contract guard: OK" || exit 1

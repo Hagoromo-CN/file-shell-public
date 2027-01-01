@@ -96,6 +96,9 @@ export async function authCheck(): Promise<boolean> {
 
 export async function fetchFiles(): Promise<{ count: number; files: FileItem[] }> {
   const res = await fsFetch('/api/files')
+  // T01: external Router 没有 /api/files —— 只有 404 才代表"端点不存在"。
+  // 403（PIN 错）/5xx（服务端故障）必须继续抛，不许被当成空列表静默吞掉。
+  if (res.status === 404) return { count: 0, files: [] }
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
 }
