@@ -959,3 +959,144 @@ async fn commit_accepts_legacy_filename_field_without_error() {
         );
     }
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn download_token_survives_missing_file() {
+    // 名字匹配但文件不存在（404）不得烧掉 token：
+    // 先 404 -> 写文件 -> 同一 token 必须 200
+    let (_g, router, rt, pin) = env_setup();
+    let token = {
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/download-token?filename=late.bin")
+                    .header("x-pin", pin.clone())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        v["token"].as_str().unwrap().to_string()
+    };
+
+    // 1) 文件还不存在 -> 404
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/download/late.bin?dt={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND, "missing file must 404");
+
+    // 2) 落地文件后，同一 token 仍必须可用
+    let dl = rt.path().join("downloads");
+    std::fs::create_dir_all(&dl).unwrap();
+    std::fs::write(dl.join("late.bin"), b"payload").unwrap();
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/download/late.bin?dt={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "token must survive a 404");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn download_token_is_single_use() {
+    let (_g, router, rt, pin) = env_setup();
+    let dl = rt.path().join("downloads");
+    std::fs::create_dir_all(&dl).unwrap();
+    std::fs::write(dl.join("one.bin"), b"payload").unwrap();
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/download-token?filename=one.bin")
+                .header("x-pin", pin.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = v["token"].as_str().unwrap().to_string();
+
+    for expected in [StatusCode::OK, StatusCode::FORBIDDEN] {
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/download/one.bin?dt={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), expected);
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn download_token_concurrent_single_winner() {
+    // 8 个并发请求持同一 token：必须恰好 1 个 200，其余 403
+    let (_g, router, rt, pin) = env_setup();
+    let dl = rt.path().join("downloads");
+    std::fs::create_dir_all(&dl).unwrap();
+    std::fs::write(dl.join("race.bin"), b"payload").unwrap();
+
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/download-token?filename=race.bin")
+                .header("x-pin", pin.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = v["token"].as_str().unwrap().to_string();
+
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let r = router.clone();
+        let t = token.clone();
+        tasks.push(tokio::spawn(async move {
+            use tower::ServiceExt;
+            r.oneshot(
+                Request::builder()
+                    .uri(format!("/download/race.bin?dt={t}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+        }));
+    }
+    let mut ok = 0;
+    for h in tasks {
+        if h.await.unwrap() == StatusCode::OK {
+            ok += 1;
+        }
+    }
+    assert_eq!(ok, 1, "exactly one concurrent request may win the token");
+}

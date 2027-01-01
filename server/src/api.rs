@@ -370,9 +370,10 @@ pub async fn download(
     if !target.is_file() {
         return api_error(StatusCode::NOT_FOUND, "file not found");
     }
-    // T8: consume the token only here -- wrong filename / missing file must NOT burn it
-    if token_ok {
-        crate::consume_download_token(effective_token);
+    // T8/U6: consume the token only here -- wrong filename / missing file must NOT burn it.
+    // U6: single-lock check+consume (TOCTOU-safe): a concurrent loser gets false -> 403
+    if token_ok && !crate::consume_if_matches(effective_token, &filename) {
+        return api_error(StatusCode::FORBIDDEN, "下载 token 已失效");
     }
 
     let file_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);

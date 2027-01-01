@@ -929,10 +929,25 @@ pub fn peek_download_token(token: &str) -> Option<String> {
     }
 }
 
-/// T8: consume a download token (call ONLY after the payload is about to be delivered).
-pub fn consume_download_token(token: &str) {
+/// U6: 单次加锁内完成"绑定校验 + 消费"。返回 false = token 无效/已过期/不在本文件名/已被并发方消费。
+/// 调用点只能有一处：文件确实存在、即将开始传输之前。
+pub fn consume_if_matches(token: &str, filename: &str) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let mut tokens = download_tokens().lock().unwrap();
-    tokens.remove(token);
+    match tokens.get(token) {
+        Some((bound, exp)) if *exp > now && bound == filename => {
+            tokens.remove(token);
+            true
+        }
+        Some((_, exp)) if *exp <= now => {
+            tokens.remove(token);
+            false
+        }
+        _ => false,
+    }
 }
 
 /// Clean up expired download tokens (called periodically).
