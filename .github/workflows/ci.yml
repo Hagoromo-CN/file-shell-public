@@ -60,7 +60,7 @@ jobs:
       - name: ledger drift
         run: bash scripts/gen-ledger.sh --check
 
-      # R4: end-to-end user-perspective test (8 scenarios)
+      # R4: end-to-end user-perspective test (9 scenarios)
       - name: cargo build (for e2e)
         working-directory: server
         run: cargo build
@@ -76,7 +76,7 @@ jobs:
       - name: npm audit
         working-directory: app/web
         continue-on-error: true
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --audit-level=high
 
   # R7: three-platform packaging (artifacts only; release triggered manually)
   package:
