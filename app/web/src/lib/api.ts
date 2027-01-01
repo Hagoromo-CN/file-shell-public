@@ -88,9 +88,10 @@ export async function fetchPin(): Promise<string> {
   return data.pin || ''
 }
 
-// T01b: PIN 校验专用端点（external 没有 /api/files）
-export async function authCheck(): Promise<boolean> {
-  const res = await fsFetch('/api/auth/check')
+// T01b/U6: PIN 校验专用端点（external 没有 /api/files）。支持显式 PIN ——
+// storage 只在校验通过后才写，不能依赖它（否则校验前读不到 PIN）。
+export async function authCheck(pinOverride?: string): Promise<boolean> {
+  const res = await fsFetch('/api/auth/check', pinOverride ? { headers: { 'x-pin': pinOverride } } : undefined)
   return res.ok
 }
 

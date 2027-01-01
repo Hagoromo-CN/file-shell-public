@@ -221,7 +221,8 @@ export default function App() {
     setFiles([]); setQueue([]); setPending(null); setProgress(0); setSpeedStats({ current: 0, average: 0, totalBytes: 0 })
     let pin = displayPin
     if (!pin) { try { pin = await fetchPin(); setDisplayPin(pin) } catch {} }
-    sessionStorage.setItem('fs_pin', pin)
+    // U6: 仅非空才写 —— 空串会让渲染门误判"已输 PIN"（A2 实测存成 ""）
+    if (pin) sessionStorage.setItem('fs_pin', pin)
     setRole('server')
   }
   const selectReceiver = () => {
@@ -253,17 +254,21 @@ export default function App() {
   // ---- PIN 提交 ----
   const submitPin = async () => {
     if (!/^\d{6}$/.test(pinInput)) { setPinError('PIN 是 6 位数字'); return }
-    sessionStorage.setItem('fs_pin', pinInput)
     try {
-      const ok = await authCheck()
-      if (ok) {
-        setDisplayPin(pinInput)
-        setRole('receiver')
-        // T02: 本页由 external 服务器提供（同源）时，地址就是 location.origin，不再让用户手抄
-        //     兜底：轮询的 info 可能还没到（首屏 1s 内），先补一次 fetchInfo
-        const i = info ?? (await fetchInfo())
-        if (i.mode === 'external') setServerUrl(window.location.origin)
-      } else { setPinError('PIN 不正确') }
+      const ok = await authCheck(pinInput)
+      if (!ok) {
+        // U6: 校验失败绝不能把 PIN 写进 storage —— 渲染门读 storage，写早了会让 PIN 页直接卸载（白屏）
+        sessionStorage.removeItem('fs_pin')
+        setPinError('PIN 不正确')
+        return
+      }
+      sessionStorage.setItem('fs_pin', pinInput)      // 只有通过才落地
+      setDisplayPin(pinInput)
+      setRole('receiver')
+      // T02: 本页由 external 服务器提供（同源）时，地址就是 location.origin，不再让用户手抄
+      //     兜底：轮询的 info 可能还没到（首屏 1s 内），先补一次 fetchInfo
+      const i = info ?? (await fetchInfo())
+      if (i.mode === 'external') setServerUrl(window.location.origin)
     } catch { setPinError('网络错误') }
   }
 

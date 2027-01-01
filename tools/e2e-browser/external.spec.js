@@ -45,6 +45,22 @@ test('external 页面：extPage 生效、零 /api/files 请求、无网络错误
   } finally { child.kill('SIGTERM') }
 })
 
+test('外部页输错 PIN 必须留在 PIN 页并显示错误，不得白屏', async ({ page }) => {
+  const { child, pin, external } = await boot()
+  const wrong = pin === '000000' ? '111111' : '000000'
+  try {
+    await page.goto(external)
+    await page.getByTestId('role-receiver').click()
+    await page.getByTestId('pin-input').fill(wrong)
+    await page.getByTestId('pin-submit').click()
+
+    await expect(page.getByTestId('pin-input')).toBeVisible({ timeout: 5000 })   // HEAD: count=0 → 红
+    await expect(page.getByText('PIN 不正确')).toBeVisible()
+    const stored = await page.evaluate(() => sessionStorage.getItem('fs_pin'))
+    expect(stored, '错误 PIN 不得写入 sessionStorage').not.toBe(wrong)
+  } finally { child.kill('SIGTERM') }
+})
+
 test('external 页面输完 PIN 直接进主界面（无地址输入框）', async ({ page }) => {
   const { child, pin, external } = await boot()
   try {
