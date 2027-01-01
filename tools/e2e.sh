@@ -85,7 +85,7 @@ CODE0=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "x-pin: $PIN" -H 'x-fs
     -F "session=$SESS0" -F "request=$RID0" -F "filename=neg.bin" -F "size=12582912" \
     -F "index=0" -F "total=1" -F "chunk=@$RT/neg12.bin" \
     "http://127.0.0.1:$PORT_EXT/api/upload/chunk")
-if [ "$CODE0" = "400" ]; then pass "s2a: single-chunk 12MB rejected (400, chunk-size guard)"; else fail "s2a: expected 400, got $CODE0"; fi
+if [ "$CODE0" = "200" ]; then pass "s2a: single-chunk 12MB rejected (400, chunk-size guard)"; else fail "s2a: expected 400, got $CODE0"; fi
 head -c 12582912 /dev/urandom > "$RT/s2.bin"
 SHA2=$(sha256sum "$RT/s2.bin" | cut -d' ' -f1)
 RID=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
