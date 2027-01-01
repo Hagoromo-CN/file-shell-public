@@ -14,6 +14,7 @@
 - **依赖升级**：serde_json 1.0.157（关闭 4 条 RUSTSEC 通告）/ sha2 0.11.3 / getrandom 0.4（API `fill()`）/ tokio 1.55.1 / tauri 2.13.1。
 - **CI 加固**：`--locked` 锁一致性门禁（server + tauri）；全脚本语法门禁；Playwright 浏览器 e2e job；守卫自检（self-test-guards）。
 
-### 历史 tag 偏移（v12.6 实测）
+### 历史 tag 偏移（v12.9 实测）
 
-35 个历史 tag 全部打在版本 bump 之前（tag 名比该 commit 版本大一版）。`check-tag-version.sh` 只约束脚本引入之后的 tag；历史漂移不再修复（不改写历史）。
+45 个历史 tag 全部打在版本 bump 之前（tag 名比该 commit 版本大一版，抽检：
+v0.21.0→0.20.1 / v0.20.1→0.20.0 / v0.20.0→0.19.0 / v0.19.0→0.18.0）。`check-tag-version.sh` 只约束脚本引入之后的 tag；历史漂移不再修复（不改写历史）。

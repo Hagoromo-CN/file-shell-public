@@ -93,3 +93,7 @@ selftest-test.bin
 
 # ---- user-uploaded instruction docs (never commit) ----
 File-Shell-*.md
+
+# ---- playwright 运行产物（本地测试残留，禁止提交）----
+test-results/
+playwright-report/

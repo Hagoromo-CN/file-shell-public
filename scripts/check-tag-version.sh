@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # check-tag-version.sh -- tag 名必须等于该 commit 的 server/Cargo.toml version。
-# 865e383a 上 35 个历史 tag 全部偏移一版（tag 打在版本 bump 之前）——历史无法
+# 2f28711 上 45 个历史 tag 全部偏移一版（tag 打在版本 bump 之前，抽检 4 个：
+# v0.21.0->0.20.1 / v0.20.1->0.20.0 / v0.20.0->0.19.0 / v0.19.0->0.18.0）。历史无法
 # 在不改写历史（禁止 force）前提下修正，故本守卫只作用于"本脚本引入之后"
 # 创建的 tag（基线 = 引入本脚本的 commit）；历史漂移记入 CHANGELOG。
 set -u
