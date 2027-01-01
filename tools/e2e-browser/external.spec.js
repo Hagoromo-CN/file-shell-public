@@ -53,6 +53,10 @@ test('external 页面输完 PIN 直接进主界面（无地址输入框）', asy
     await page.getByTestId('pin-input').fill(pin)
     await page.getByTestId('pin-submit').click()
     await expect(page.getByTestId('connect-server-url')).toHaveCount(0)
+    // send-btn 仅在队列非空时渲染（UI 设计：先选文件再显示发送按钮）
+    await page.setInputFiles('input[type="file"]', {
+      name: 't.txt', mimeType: 'text/plain', buffer: Buffer.from('x'),
+    })
     await expect(page.getByTestId('send-btn')).toBeVisible()
   } finally { child.kill('SIGTERM') }
 })
