@@ -145,7 +145,8 @@ export async function setDir(dir: string): Promise<{ ok: boolean; dir?: string; 
 }
 
 export async function fetchLogs(): Promise<LogData> {
-  const res = await fetch(`${base()}/api/logs`)
+  // U4: /api/logs 在 pin_gate 之后，必须走带 x-pin 的 fsFetch
+  const res = await fsFetch('/api/logs')
   if (!res.ok) return { lines: [], total: 0 }
   return res.json()
 }
