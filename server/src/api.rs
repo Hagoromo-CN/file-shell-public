@@ -89,10 +89,16 @@ pub struct InfoResp {
     ips: Vec<String>,
     urls: Vec<String>,
     download_dir: String,
+    /// T06: "local" | "external" —— 前端据此判定"外部页面"（不再靠 baseUrl 猜）
+    mode: String,
 }
 
 /// Tell frontend: hostname, addresses, download dir.
-pub async fn info(State(state): State<AppState>) -> Json<InfoResp> {
+pub async fn info(State(state): State<AppState>) -> Response {
+    // T06: external 页面不需要主机名/网卡/落盘路径 —— 脱敏后只留 mode 与 port
+    if state.external {
+        return Json(serde_json::json!({ "mode": "external", "port": state.port })).into_response();
+    }
     let ips = netinfo::get_local_ips();
     // 外部设备用 External HTTP（端口+1），本地 WebView 用 HTTP（同端口）
     let ext_port = state.port.wrapping_add(1);
@@ -106,7 +112,9 @@ pub async fn info(State(state): State<AppState>) -> Json<InfoResp> {
         ips,
         urls,
         download_dir: crate::download_dir().display().to_string(),
+        mode: "local".to_string(),
     })
+    .into_response()
 }
 
 // ---------------------------------------------------------------- file list

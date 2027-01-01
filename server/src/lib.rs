@@ -182,6 +182,8 @@ pub fn print_banner(port: u16, ext_enabled: bool) {
 #[derive(Clone)]
 pub struct AppState {
     pub port: u16,
+    /// T06: true = external（无鉴权面）；/api/info 据此脱敏
+    pub external: bool,
 }
 
 /// 收到的文件目录（全局可切换：/api/dir 接口改它，UI 让用户自选）。
@@ -443,7 +445,10 @@ pub fn build_router_with_state(port: u16, _pin: String) -> Router {
         .route("/download/{filename}", get(api::download))
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .layer(axum::middleware::from_fn(cors_local))
-        .with_state(AppState { port })
+        .with_state(AppState {
+            port,
+            external: false,
+        })
 }
 
 /// T0.1: Local CORS -- only allow 127.0.0.1/localhost origins (echo Origin, not *).
@@ -582,7 +587,10 @@ pub fn build_external_router(port: u16) -> Router {
         .route("/download/{filename}", get(api::download))
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .layer(axum::middleware::from_fn(cors_external))
-        .with_state(AppState { port })
+        .with_state(AppState {
+            port,
+            external: true,
+        })
 }
 
 /// 服务端统一错误：转成 axum 的 (StatusCode, Json) 响应。
