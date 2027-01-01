@@ -1,5 +1,8 @@
 # 变异验证记录
 
+> 规则：每条变异必须标注"最后验证 commit"。HEAD 前进后，受影响的条目必须重跑或删除；
+> 只写"期望红"而未实跑红的条目视为无效。
+
 ## 17f87aa（mutation T1）
 - 内容：在 `server/tests/external_scope.rs` 内 `drop(_g)` + 插入 400ms 探针（25 行插入）
 - **该提交同时包含了 T3.2 的正式用例 `external_no_hotspot`**（现位于同文件 :308）
@@ -48,11 +51,18 @@
 - 实跑：`npm ci` exit = 1（caught）；补锁后 exit 0
 - 还原后：PASS
 
-## 8574165（U2）
-- 变异：`CHUNK_THRESHOLD` 2MB → 100MB（12MB 走单发）
-- 期望红点：12MB 真分片用例 → chunkCalls < 2
-- 实跑：`expect(received).toBeGreaterThanOrEqual(expected)` FAIL（单发被检出）
-- 还原后：PASS
+## 8574165（U2）— 2027-01-02 重写
+- 作废原因：原条目把分片阈值提到 100MB，U7（A5）落地后 12MB 走 `isExternalMode()` 分支，
+  该变异不再影响用例（实测仍 `1 passed`），条目失效。
+- 新变异：`sendChunked` 恒发 1 片 —— `app/web/src/App.tsx:379`（原卡写 373，行号漂移）改为 `const total = 1`
+- 期望红点：`external.spec.js:81` 的 `chunkCalls.length >= 2`
+- 实跑（最后验证 commit：W5 提交前 HEAD）：
+  ```
+  Error: 12MB 必须走真分片（多段 chunk）
+  expect(received).toBeGreaterThanOrEqual(expected)
+  Expected: >= 2
+  ```
+- 还原后：PASS（`1 passed`）
 
 ## dd692d1（U6）
 - 变异：`sessionStorage.setItem('fs_pin', pinInput)` 移回 `authCheck` 之前（恢复白屏 bug）
