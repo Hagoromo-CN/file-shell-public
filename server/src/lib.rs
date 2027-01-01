@@ -76,10 +76,8 @@ pub fn sweep_sessions_at(root: &Path, now: SystemTime, ttl_secs: f64) -> usize {
             if let Ok(mtime) = meta.modified() {
                 // now - mtime = 目录距今多少秒（duration_since 要求 self >= earlier）
                 if let Ok(age) = now.duration_since(mtime) {
-                    if age.as_secs_f64() > ttl_secs {
-                        if std::fs::remove_dir_all(&path).is_ok() {
-                            removed += 1;
-                        }
+                    if age.as_secs_f64() > ttl_secs && std::fs::remove_dir_all(&path).is_ok() {
+                        removed += 1;
                     }
                 }
             }
