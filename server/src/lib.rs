@@ -646,7 +646,7 @@ pub fn load_or_create_pin() -> String {
 fn rand_below(n: u64) -> u64 {
     // Try CSPRNG first
     let mut buf = [0u8; 8];
-    if getrandom::getrandom(&mut buf).is_ok() {
+    if getrandom::fill(&mut buf).is_ok() {
         let val = u64::from_le_bytes(buf);
         return val % n.max(1);
     }
@@ -964,7 +964,7 @@ pub async fn api_download_token(
     }
     // CSPRNG token (getrandom)
     let mut buf = [0u8; 16];
-    if getrandom::getrandom(&mut buf).is_err() {
+    if getrandom::fill(&mut buf).is_err() {
         return Json(serde_json::json!({ "ok": false, "detail": "token 生成失败" }));
     }
     let token: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
