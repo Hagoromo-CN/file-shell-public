@@ -154,3 +154,89 @@ async fn pin_change_log_does_not_contain_old_pin() {
     assert!(event_found, "log must contain PIN changed event");
     assert!(!old_pin_found, "log must NOT contain old PIN value");
 }
+
+// T8: a download token must survive a wrong-filename attempt (not burned), and stay one-time.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn download_token_survives_filename_mismatch() {
+    let (_g, router, runtime, pin) = env_setup();
+    let dl = runtime.path().join("downloads");
+    std::fs::create_dir_all(&dl).unwrap();
+    std::fs::write(dl.join("a.bin"), b"hello-token").unwrap();
+    std::fs::write(dl.join("b.bin"), b"other-token").unwrap();
+
+    // 1) issue a token bound to a.bin
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/download-token?filename=a.bin")
+                .header("x-pin", &pin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "token issue must 200");
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = v["token"].as_str().unwrap().to_string();
+    assert!(!token.is_empty(), "token must be non-empty");
+
+    // 2) mismatch -- b.bin with a.bin's token -> 403
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/download/b.bin?dt={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "wrong filename must 403"
+    );
+
+    // 3) correct filename, SAME token -> 200 (mismatch must not have burned it)
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/download/a.bin?dt={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "token must NOT be burned by a wrong-filename attempt"
+    );
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"hello-token", "delivered bytes must match");
+
+    // 4) reuse after successful delivery -> 403 (one-time still holds)
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/download/a.bin?dt={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "token must be one-time"
+    );
+}

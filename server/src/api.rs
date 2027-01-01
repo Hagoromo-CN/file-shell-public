@@ -324,7 +324,10 @@ pub fn parse_range(header: &str, file_size: u64) -> Option<(u64, u64)> {
     Some((start, end.min(file_size - 1)))
 }
 
-/// Download file, supports Range for resume. T2.2: accepts ?dt=<token> query param.
+/// Download file, single request: supports the Range header within ONE response stream.
+/// T2.2: accepts ?dt=<token> query param. The token is one-time, so a SECOND request
+/// (i.e. a cross-request resume) will be rejected -- resume means "restart the download", not
+/// "continue with the same token".
 pub async fn download(
     State(_state): State<AppState>,
     UrlPath(filename): UrlPath<String>,
@@ -347,21 +350,16 @@ pub async fn download(
         .unwrap_or("");
     // T2.2: also accept ?dt=<token> query param (for <a href> native download)
     let query_token = params.get("dt").cloned().unwrap_or_default();
-    let authed = if !pin.is_empty() && provided_pin == pin {
-        true
+    // T2.2 / T8: token is one-time, but consumed only when the payload is actually delivered.
+    let effective_token: &str = if token.is_empty() {
+        &query_token
     } else {
-        // Token is one-time use and bound to filename
-        let effective_token = if token.is_empty() {
-            &query_token
-        } else {
-            token
-        };
-        match crate::validate_download_token(effective_token) {
-            Some(bound_name) => bound_name == filename,
-            None => false,
-        }
+        token
     };
-    if !authed {
+    let pin_ok = !pin.is_empty() && crate::pin_eq(provided_pin, &pin);
+    let token_ok = !pin_ok
+        && matches!(crate::peek_download_token(effective_token), Some(bound) if bound == filename);
+    if !pin_ok && !token_ok {
         return api_error(StatusCode::FORBIDDEN, "PIN 或下载 token 校验失败");
     }
     let clean = safe_name(&filename);
@@ -371,6 +369,10 @@ pub async fn download(
     };
     if !target.is_file() {
         return api_error(StatusCode::NOT_FOUND, "file not found");
+    }
+    // T8: consume the token only here -- wrong filename / missing file must NOT burn it
+    if token_ok {
+        crate::consume_download_token(effective_token);
     }
 
     let file_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);

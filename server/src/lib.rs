@@ -673,6 +673,18 @@ fn pin_record_success_ip(ip: &str) {
     fails.remove(ip);
 }
 
+/// T2.2 / P2-2: constant-time PIN comparison (length is fixed at 6 digits, so length leak is moot).
+pub fn pin_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.as_bytes()
+        .iter()
+        .zip(b.as_bytes())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
+}
+
 /// PIN 门禁中间件：除 /api/info 与 /api/pin 外的接口都要带正确的
 /// `x-pin` 请求头，否则 403。T1.4: per-IP rate limiting + constant-time compare + fail-closed.
 pub async fn require_pin(
@@ -806,7 +818,9 @@ pub async fn api_download_token(
     }
     // CSPRNG token (getrandom)
     let mut buf = [0u8; 16];
-    getrandom::getrandom(&mut buf).ok();
+    if getrandom::getrandom(&mut buf).is_err() {
+        return Json(serde_json::json!({ "ok": false, "detail": "token 生成失败" }));
+    }
     let token: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -818,19 +832,23 @@ pub async fn api_download_token(
     Json(serde_json::json!({ "token": token, "expires_in": 300 }))
 }
 
-/// Validate a download token (returns Some(filename) if valid, consumed one-time).
-pub fn validate_download_token(token: &str) -> Option<String> {
+/// T8: look up a download token WITHOUT consuming it (peek).
+pub fn peek_download_token(token: &str) -> Option<String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let mut tokens = download_tokens().lock().unwrap();
-    if let Some((filename, exp)) = tokens.remove(token) {
-        if exp > now {
-            return Some(filename);
-        }
+    let tokens = download_tokens().lock().unwrap();
+    match tokens.get(token) {
+        Some((filename, exp)) if *exp > now => Some(filename.clone()),
+        _ => None,
     }
-    None
+}
+
+/// T8: consume a download token (call ONLY after the payload is about to be delivered).
+pub fn consume_download_token(token: &str) {
+    let mut tokens = download_tokens().lock().unwrap();
+    tokens.remove(token);
 }
 
 /// Clean up expired download tokens (called periodically).
