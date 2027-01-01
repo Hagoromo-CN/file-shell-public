@@ -328,9 +328,9 @@ export default function App() {
       xhr.addEventListener('load', () => {
         if (xhr.status >= 200 && xhr.status < 300) resolve()
         else if (xhr.status === 404 && isExternalMode()) {
-          // C2: fallback -- external mode doesn't have /api/upload, use chunk path
-          console.warn('[fs] /api/upload 404 in external mode, falling back to sendAsOneChunk')
-          sendAsOneChunk(file, path, requestId).then(resolve).catch(reject)
+          // S1: 兜底也走真分片（兜底可能承载 >2MB，单分片会被服务端 400）
+          console.warn('[fs] /api/upload 404 in external mode, falling back to sendChunked')
+          sendChunked(file, path, requestId).then(resolve).catch(reject)
         }
         else reject(new Error(`HTTP ${xhr.status}`))
       })
@@ -449,8 +449,11 @@ export default function App() {
       selfRequestIds.current.add(requestId)
 
       for (const entry of queue) {
-        // C2: three-way branch -- external mode always uses chunk path
-        if (isExternalMode()) {
+        // S1: 外部模式下 >2MB 必须真分片（服务端要求每片恰为 min(2MB, 剩余)）
+        //     本机分支保持原样，不得改动
+        if (isExternalMode() && entry.file.size > CHUNK_SIZE) {
+          await sendChunked(entry.file, entry.path, requestId)
+        } else if (isExternalMode()) {
           await sendAsOneChunk(entry.file, entry.path, requestId)
         } else if (entry.file.size >= CHUNK_THRESHOLD) {
           await sendChunked(entry.file, entry.path, requestId)
