@@ -250,6 +250,9 @@ pub async fn confirm(
         let staging_dir = crate::runtime_dir().join("staging").join(&m.id);
         let _ = std::fs::create_dir_all(&staging_dir);
         let mut phase1_ok = Vec::new();
+        // T03: 本次请求真正落地过的绝对路径（rename 成功 + assemble 成功都记），
+        //      回滚只删这里，禁止二次推导（unique_path 会算成 name(1).ext 而删空）。
+        let mut landed_paths: Vec<std::path::PathBuf> = Vec::new();
         let mut corrupted = Vec::new();
         for f in &m.files {
             let staged_name = crate::filenames::staged_name_for(&f.name, f.path.as_deref());
@@ -305,7 +308,6 @@ pub async fn confirm(
 
         // Phase 2: all passed -- rename staging -> final paths (atomic)
         let mut landed = Vec::new();
-        let mut renamed = Vec::new();
         for f in &phase1_ok {
             let staged_name = crate::filenames::staged_name_for(&f.name, f.path.as_deref());
             let staging_target = staging_dir.join(&staged_name);
@@ -322,7 +324,7 @@ pub async fn confirm(
                     _ => f.name.clone(),
                 };
                 landed.push(display);
-                renamed.push(target.clone());
+                landed_paths.push(target.clone());
             }
         }
 
@@ -331,7 +333,7 @@ pub async fn confirm(
 
         // If any rename failed, rollback (delete landed files)
         if landed.len() != phase1_ok.len() {
-            for path in &renamed {
+            for path in &landed_paths {
                 let _ = std::fs::remove_file(path);
             }
             return Ok(Json(serde_json::json!({
@@ -348,6 +350,7 @@ pub async fn confirm(
             match crate::chunked::assemble_session(sid) {
                 Ok(a) => {
                     landed.push(a.name);
+                    landed_paths.push(a.path);
                 }
                 Err(e) => {
                     // R1: 422 = SHA mismatch -> rollback everything landed this request
@@ -363,19 +366,8 @@ pub async fn confirm(
         }
 
         if sha_mismatch {
-            // Rollback: delete every file landed this request (staging + assembled)
-            for f in &phase1_ok {
-                let staged_name = crate::filenames::staged_name_for(&f.name, f.path.as_deref());
-                let _ = std::fs::remove_file(staging_dir.join(&staged_name));
-                let target = match &f.path {
-                    Some(p) if p.contains('/') || p.contains('\\') => {
-                        crate::filenames::land_path(&dl_dir, p)
-                    }
-                    _ => unique_path(&dl_dir, &safe_name(&f.name)),
-                };
-                let _ = std::fs::remove_file(&target);
-            }
-            for p in &renamed {
+            // T03: 只按记录的绝对路径全删 —— 包括前面几个已拼好的会话文件
+            for p in &landed_paths {
                 let _ = std::fs::remove_file(p);
             }
             let _ = std::fs::remove_dir_all(&staging_dir);

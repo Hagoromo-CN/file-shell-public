@@ -1,10 +1,10 @@
 #!/bin/bash
-# tools/e2e.sh -- S3: user-perspective end-to-end test (9 scenarios)
+# tools/e2e.sh -- S3: user-perspective end-to-end test (10 scenarios)
 # Usage: bash tools/e2e.sh --bin <path-to-file-shell> [--port-local 8765] [--port-ext 8766]
 # Scenarios: 1) ext 2MB single-chunk  2a) ext single-chunk 12MB rejected (400)
 #           2) ext 12MB chunked  3) local 2MB single-shot
 #           4) wrong SHA rollback  5) ext /api/upload 404  6) download token replay
-#           7) 4 sessions quota  8) PIN change log no old PIN
+#           7) 4 sessions quota  8) PIN change log no old PIN  10) multi-session rollback
 # Linux/WSL only: msys curl drops -F file fields silently (guarded above)
 set -euo pipefail
 
@@ -151,6 +151,41 @@ else
     fail "s4: wrong SHA did not roll back"
 fi
 
+# ---- Scenario 10: multi-session rollback completeness (T03) ----
+# Session 1: ok.bin chunked with CORRECT sha -> lands via assemble_session
+# Session 2: bad.bin chunked with deliberately WRONG sha form field -> 422
+# Confirm both together: ok.bin must ALSO be rolled back (old code left it)
+head -c 4096 /dev/urandom > "$RT/ok.bin"
+OKSHA=$(sha256sum "$RT/ok.bin" | cut -d' ' -f1)
+head -c 2048 /dev/urandom > "$RT/bad.bin"
+BADREAL=$(sha256sum "$RT/bad.bin" | cut -d' ' -f1)
+BADWRONG="$(printf '%064d' 1)"   # deliberately wrong sha for bad.bin
+RID10=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
+    -d "{\"files\":[{\"name\":\"ok.bin\",\"size\":4096,\"sha256\":\"$OKSHA\"},{\"name\":\"bad.bin\",\"size\":2048,\"sha256\":\"$BADREAL\"}]}" \
+    "http://127.0.0.1:$PORT_LOCAL/api/upload/request" | python3 -c 'import sys,json;print(json.load(sys.stdin)["request_id"])')
+SESS_OK=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
+SESS_BAD=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
+# session 1: ok.bin with correct sha
+curl -sf -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
+    -F "session=$SESS_OK" -F "request=$RID10" -F "filename=ok.bin" -F "size=4096" \
+    -F "index=0" -F "total=1" -F "sha256=$OKSHA" -F "chunk=@$RT/ok.bin" \
+    "http://127.0.0.1:$PORT_LOCAL/api/upload/chunk" >/dev/null
+# session 2: bad.bin with WRONG sha form field
+curl -sf -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
+    -F "session=$SESS_BAD" -F "request=$RID10" -F "filename=bad.bin" -F "size=2048" \
+    -F "index=0" -F "total=1" -F "sha256=$BADWRONG" -F "chunk=@$RT/bad.bin" \
+    "http://127.0.0.1:$PORT_LOCAL/api/upload/chunk" >/dev/null
+CONF10=$(curl -s -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
+    -d "{\"request_id\":\"$RID10\",\"accept\":true}" "http://127.0.0.1:$PORT_LOCAL/api/upload/confirm")
+BEFORE10=$(ls -A "$DL" 2>/dev/null | wc -l)
+if echo "$CONF10" | python3 -c 'import sys,json;d=json.load(sys.stdin);exit(0 if d.get("ok")==False else 1)' \
+    && [ ! -e "$DL/ok.bin" ] && [ ! -e "$DL/bad.bin" ] \
+    && [ ! -d "$RT/.uploads/$SESS_OK" ] && [ ! -d "$RT/.uploads/$SESS_BAD" ]; then
+    pass "s10: multi-session rollback removes ok.bin too (T03)"
+else
+    fail "s10: rollback incomplete (ok.bin or bad.bin residue, or session dirs left)"
+fi
+
 # ---- Scenario 5: external POST /api/upload -> 404 (boundary) ----
 CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "x-pin: $PIN" \
     -F "request=test" -F "files=@$RT/s1.bin" \
@@ -237,7 +272,7 @@ fi
 
 # ---- Summary ----
 if [ "$FAIL" = "0" ]; then
-    echo "ALL 9 SCENARIOS PASS"
+    echo "ALL 10 SCENARIOS PASS"
     exit 0
 else
     echo "SOME SCENARIOS FAILED"
