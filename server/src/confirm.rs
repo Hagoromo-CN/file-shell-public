@@ -334,7 +334,8 @@ pub async fn confirm(
         let mut pending_sessions: Vec<String> = Vec::new();
         let mut sha_mismatch = false;
         for sid in &m.sessions {
-            match crate::chunked::assemble_session(sid) {
+            // M2 mutation (S3.6): assembly skipped -- landed must stay empty
+            match Err::<crate::chunked::Assembled, _>(api_error(axum::http::StatusCode::BAD_REQUEST, "M2")) {
                 Ok(a) => {
                     landed.push(a.name);
                 }
