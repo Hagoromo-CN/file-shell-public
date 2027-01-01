@@ -5,8 +5,8 @@
 // `let _ = ...` would drop it immediately and parallel tests would swap the
 // process-wide FILE_SHELL_* env vars under each other's feet.
 
-use file_shell::build_router;
 use axum::Router;
+use file_shell::build_router;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use tempfile::TempDir;

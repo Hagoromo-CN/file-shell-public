@@ -12,7 +12,7 @@ use axum::http::{Request, StatusCode};
 use common::env_setup;
 use tower::ServiceExt;
 
-// C3: SERIAL + setup() removed -- all tests use common::with_env
+// R3: SERIAL + setup() removed -- all tests use common::env_setup() (guard held by caller)
 // Guard lives for the whole test body (not just setup()).
 
 // v3 1.1: TLS TcpListener::bind(0.0.0.0) vs WebView http://127.0.0.1
@@ -268,7 +268,16 @@ fn sha256_hex(data: &[u8]) -> String {
 
 // S2: 8 args map 1:1 to multipart form fields (session/rid/filename/size/index/total/sha256/payload) -- kept explicit on purpose.
 #[allow(clippy::too_many_arguments)]
-fn chunk_multipart(session: &str, rid: &str, filename: &str, size: u64, index: u32, total: u32, sha256: Option<&str>, payload: &[u8]) -> String {
+fn chunk_multipart(
+    session: &str,
+    rid: &str,
+    filename: &str,
+    size: u64,
+    index: u32,
+    total: u32,
+    sha256: Option<&str>,
+    payload: &[u8],
+) -> String {
     let mut body = format!(
         "--b\r\nContent-Disposition: form-data; name=\"session\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"filename\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"size\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"total\"\r\n\r\n{}\r\n",
         session, rid, filename, size, index, total
@@ -313,7 +322,9 @@ async fn chunked_upload_lands_after_receiver_accepts() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -352,10 +363,16 @@ async fn chunked_upload_lands_after_receiver_accepts() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], true);
-    assert_eq!(v["landed"].as_array().unwrap().len(), 1, "file must land on accept");
+    assert_eq!(
+        v["landed"].as_array().unwrap().len(),
+        1,
+        "file must land on accept"
+    );
 
     // 4. downloads has the file with matching sha
     let dl = std::env::var("FILE_SHELL_DIR").unwrap();
@@ -390,7 +407,9 @@ async fn single_chunk_external_lands_after_accept() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -428,7 +447,9 @@ async fn single_chunk_external_lands_after_accept() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], true);
     assert_eq!(v["landed"].as_array().unwrap().len(), 1);
@@ -457,7 +478,9 @@ async fn chunked_commit_before_accept_does_not_land() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -498,10 +521,18 @@ async fn chunked_commit_before_accept_does_not_land() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::FORBIDDEN, "commit before accept must 403");
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "commit before accept must 403"
+    );
 
     let dl = std::env::var("FILE_SHELL_DIR").unwrap();
-    assert_eq!(std::fs::read_dir(&dl).unwrap().count(), 0, "downloads must be empty");
+    assert_eq!(
+        std::fs::read_dir(&dl).unwrap().count(),
+        0,
+        "downloads must be empty"
+    );
 }
 
 #[tokio::test]
@@ -526,7 +557,9 @@ async fn accept_with_incomplete_parts_reports_pending_sessions() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -564,11 +597,21 @@ async fn accept_with_incomplete_parts_reports_pending_sessions() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["pending_sessions"].as_array().unwrap().len(), 1, "incomplete session must be reported");
+    assert_eq!(
+        v["pending_sessions"].as_array().unwrap().len(),
+        1,
+        "incomplete session must be reported"
+    );
     let dl = std::env::var("FILE_SHELL_DIR").unwrap();
-    assert_eq!(std::fs::read_dir(&dl).unwrap().count(), 0, "no file may land");
+    assert_eq!(
+        std::fs::read_dir(&dl).unwrap().count(),
+        0,
+        "no file may land"
+    );
 }
 
 // ---- R2: session quota excludes _pending, failure releases, retry reuses ----
@@ -615,7 +658,9 @@ async fn upload_quota_excludes_pending_dir() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK, "request must 200");
 
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -665,7 +710,9 @@ async fn failed_session_is_released_after_reject() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -710,7 +757,9 @@ async fn failed_session_is_released_after_reject() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["rejected"], true, "confirm must report rejected");
     assert!(
@@ -740,7 +789,9 @@ async fn retry_reuses_same_session_dir() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -780,19 +831,19 @@ async fn retry_reuses_same_session_dir() {
             )
             .await
             .unwrap();
-        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["ok"], false, "wrong sha must roll back (ok:false)");
     }
 
     let uploads = std::env::var("FILE_SHELL_RUNTIME_DIR").unwrap();
     let sessions: Vec<_> = std::fs::read_dir(format!("{uploads}/.uploads"))
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name().to_string_lossy().starts_with("dddd3333")
-            })
-            .collect();
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("dddd3333"))
+        .collect();
     assert_eq!(
         sessions.len(),
         1,
@@ -826,7 +877,9 @@ async fn commit_accepts_legacy_filename_field_without_error() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
@@ -864,7 +917,9 @@ async fn commit_accepts_legacy_filename_field_without_error() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], true, "accept must assemble and land");
 
@@ -894,7 +949,9 @@ async fn commit_accepts_legacy_filename_field_without_error() {
         "commit must not 400 on legacy filename field"
     );
     if res.status() == StatusCode::OK {
-        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let text = String::from_utf8_lossy(&body).to_string();
         assert!(
             !text.contains("缺少 filename"),

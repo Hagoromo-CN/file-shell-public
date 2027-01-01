@@ -261,7 +261,7 @@ async fn save_part(
             return Err(api_error(
                 StatusCode::TOO_MANY_REQUESTS,
                 &format!(
-                    "并发会话过多（当前 {} 个，上限 3），未完成会话会在 2 小时内自动清理",
+                    "并发会话过多（当前 {} 个，上限 4），未完成会话会在 2 小时内自动清理",
                     active
                 ),
             ));
@@ -542,9 +542,9 @@ pub fn assemble_session(session: &str) -> Result<Assembled, Response> {
         };
         if meta_part.len() != expected {
             return Err(api_error(
-                    StatusCode::BAD_REQUEST,
-                    &format!("分片 {} 大小不符", i),
-                ));
+                StatusCode::BAD_REQUEST,
+                &format!("分片 {} 大小不符", i),
+            ));
         }
     }
 
@@ -554,7 +554,10 @@ pub fn assemble_session(session: &str) -> Result<Assembled, Response> {
         _ => unique_path(&crate::download_dir(), &safe_name(&meta.filename)),
     };
     let mut out = std::fs::File::create(&target).map_err(|e| {
-        crate::logger::log_error("chunked::assemble_session", &format!("创建目标文件失败：{e}"));
+        crate::logger::log_error(
+            "chunked::assemble_session",
+            &format!("创建目标文件失败：{e}"),
+        );
         api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("创建目标文件失败：{e}"),
@@ -588,7 +591,10 @@ pub fn assemble_session(session: &str) -> Result<Assembled, Response> {
                 break;
             }
             out.write_all(&buf[..read]).map_err(|e| {
-                crate::logger::log_error("chunked::assemble_session", &format!("写目标文件失败：{e}"));
+                crate::logger::log_error(
+                    "chunked::assemble_session",
+                    &format!("写目标文件失败：{e}"),
+                );
                 api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     &format!("写目标文件失败：{e}"),

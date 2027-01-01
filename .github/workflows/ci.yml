@@ -43,10 +43,9 @@ jobs:
         working-directory: server
         run: cargo clippy --all-targets -- -D warnings
 
-      # C15.3: fmt check -- first round continue-on-error, next round blocking
+      # C15.3: fmt now blocking
       - name: cargo fmt --check
         working-directory: server
-        continue-on-error: true
         run: cargo fmt --check
 
       # TypeScript type check

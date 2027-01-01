@@ -19,7 +19,12 @@ async fn smoke_pin_auth() {
     // Without PIN -> 403
     let res = router
         .clone()
-        .oneshot(Request::builder().uri("/api/files").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/api/files")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN, "no PIN must be 403");
@@ -62,7 +67,9 @@ async fn single_file_hash_mismatch_rolls_back() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let request_id: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let request_id = request_id["request_id"].as_str().unwrap().to_string();
 
@@ -102,11 +109,16 @@ async fn single_file_hash_mismatch_rolls_back() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], false, "hash mismatch must return ok:false");
     assert!(
-        v["corrupted"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
+        v["corrupted"]
+            .as_array()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false),
         "must report corrupted files"
     );
 
@@ -121,7 +133,12 @@ async fn single_file_hash_mismatch_rolls_back() {
 fn log_queue_is_bounded() {
     let (_g, _router, _rt, _pin) = env_setup();
     let cap = file_shell::logger::channel_capacity();
-    assert_eq!(cap, Some(4096), "log channel must be bounded at 4096, got {:?}", cap);
+    assert_eq!(
+        cap,
+        Some(4096),
+        "log channel must be bounded at 4096, got {:?}",
+        cap
+    );
 }
 
 // C9: clipboard expires after 24h TTL
@@ -150,12 +167,12 @@ async fn clipboard_expires_after_ttl() {
     // 2. Tamper mtime to now-25h
     let cb_file = runtime.path().join(".server-state").join("clipboard.json");
     if let Ok(text) = std::fs::read_to_string(&cb_file) {
-            if let Ok(mut data) = serde_json::from_str::<serde_json::Value>(&text) {
-                let old_mtime = crate_now_secs() - 25.0 * 3600.0;
-                data["mtime"] = serde_json::json!(old_mtime);
-                let _ = std::fs::write(&cb_file, data.to_string());
-            }
+        if let Ok(mut data) = serde_json::from_str::<serde_json::Value>(&text) {
+            let old_mtime = crate_now_secs() - 25.0 * 3600.0;
+            data["mtime"] = serde_json::json!(old_mtime);
+            let _ = std::fs::write(&cb_file, data.to_string());
         }
+    }
 
     // 3. GET /api/clipboard -> empty text, file deleted
     let res = router
@@ -169,7 +186,9 @@ async fn clipboard_expires_after_ttl() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["text"], "", "expired clipboard must return empty text");
     assert!(!cb_file.exists(), "expired clipboard file must be deleted");

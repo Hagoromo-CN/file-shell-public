@@ -46,7 +46,11 @@ async fn pin_cross_origin_rejected() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::FORBIDDEN, "cross-origin /api/pin must 403");
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "cross-origin /api/pin must 403"
+    );
     assert!(
         res.headers().get("access-control-allow-origin").is_none(),
         "must not have ACAO"
@@ -69,7 +73,11 @@ async fn pin_same_origin_ok() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK, "same-origin /api/pin must 200");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "same-origin /api/pin must 200"
+    );
 }
 
 #[tokio::test]
@@ -127,22 +135,22 @@ async fn pin_change_log_does_not_contain_old_pin() {
     let mut old_pin_found = false;
     let mut event_found = false;
     if let Ok(entries) = std::fs::read_dir(&log_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().map(|e| e == "log").unwrap_or(false) {
-                    if let Ok(text) = std::fs::read_to_string(&path) {
-                        if text.contains("PIN changed") {
-                            event_found = true;
-                        }
-                        // Old pin is whatever load_or_create_pin returned before change
-                        // After change it's "654321" -- the old value must not appear
-                        if text.contains(&pin) && pin != "654321" {
-                            old_pin_found = true;
-                        }
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().map(|e| e == "log").unwrap_or(false) {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    if text.contains("PIN changed") {
+                        event_found = true;
+                    }
+                    // Old pin is whatever load_or_create_pin returned before change
+                    // After change it's "654321" -- the old value must not appear
+                    if text.contains(&pin) && pin != "654321" {
+                        old_pin_found = true;
                     }
                 }
             }
         }
+    }
     assert!(event_found, "log must contain PIN changed event");
     assert!(!old_pin_found, "log must NOT contain old PIN value");
 }

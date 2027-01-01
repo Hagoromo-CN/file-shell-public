@@ -55,7 +55,11 @@ async fn cors_same_origin_pin_allowed() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK, "same-origin /api/pin must 200");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "same-origin /api/pin must 200"
+    );
 }
 
 #[tokio::test]
