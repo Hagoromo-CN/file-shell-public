@@ -708,6 +708,22 @@ fn purge_pin_fails() {
     fails.retain(|_, (count, lock_until)| *count > 0 || now < *lock_until);
 }
 
+/// U3: /download 复用同一套限速（全局或 per-IP 任一锁定即拒）
+pub fn pin_locked_for(ip: &str) -> bool {
+    pin_global_locked() || pin_check_locked(ip)
+}
+
+/// U3: 记录一次 /download 鉴权失败（per-IP + 全局）
+pub fn pin_record_failure_for(ip: &str) {
+    pin_record_failure_ip(ip);
+    pin_record_global_failure();
+}
+
+/// U3: 记录一次 /download 鉴权成功（清该 IP 计数）
+pub fn pin_record_success_for(ip: &str) {
+    pin_record_success_ip(ip);
+}
+
 /// Check if IP is locked out. Returns true = locked.
 fn pin_check_locked(ip: &str) -> bool {
     let now = SystemTime::now()

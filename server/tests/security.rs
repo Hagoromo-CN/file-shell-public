@@ -103,3 +103,57 @@ async fn dir_list_parent_of_root_is_empty() {
         "parent of root must be empty"
     );
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn download_failures_are_rate_limited() {
+    let (_g, router, rt, _pin) = env_setup();
+    file_shell::reset_pin_limits();
+    let dl = rt.path().join("downloads");
+    std::fs::create_dir_all(&dl).unwrap();
+    std::fs::write(dl.join("f.bin"), b"hello").unwrap();
+
+    let mut last = StatusCode::OK;
+    for _ in 0..6 {
+        last = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/download/f.bin")
+                    .header("x-pin", "111111")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status();
+    }
+    assert_eq!(
+        last,
+        StatusCode::TOO_MANY_REQUESTS,
+        "wrong PIN on /download must trip the limiter"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn download_correct_pin_still_works() {
+    // R-8 对照：合法下载必须仍然 200
+    let (_g, router, rt, pin) = env_setup();
+    file_shell::reset_pin_limits();
+    let dl = rt.path().join("downloads");
+    std::fs::create_dir_all(&dl).unwrap();
+    std::fs::write(dl.join("ok.bin"), b"hello").unwrap();
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/download/ok.bin")
+                .header("x-pin", pin.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "legit download must stay 200");
+}
