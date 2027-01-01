@@ -87,17 +87,14 @@ pub async fn upload_request(
         if f.name.trim().is_empty() || f.size == 0 {
             return Err(api_error(StatusCode::BAD_REQUEST, "文件名或大小不合法"));
         }
-        // T2.1: fail-closed -- reject filenames with path separators or traversal
-        if f.name.contains('/') || f.name.contains('\\') || f.name.contains("..") {
+        // T04: 按分量判断 —— 旧子串 contains("..") 会把 a..b.txt 这类合法名拒掉
+        if !crate::filenames::is_safe_component(&f.name) {
             return Err(api_error(StatusCode::BAD_REQUEST, "文件名含非法字符"));
         }
-        // T1.2: validate path field -- reject \, .., absolute prefix, control chars
+        // T04: path 逐段校验（旧写法 p.contains('/') && p.starts_with('/') 优先级含混且漏放）
         if let Some(p) = &f.path {
-            if p.contains('\\') || p.contains("..") || p.contains('/') && p.starts_with('/') {
+            if !crate::filenames::is_safe_rel_path(p) {
                 return Err(api_error(StatusCode::BAD_REQUEST, "path 含非法字符"));
-            }
-            if p.contains('\0') || p.chars().any(|c| c.is_control()) {
-                return Err(api_error(StatusCode::BAD_REQUEST, "path 含控制字符"));
             }
         }
         // 哈希必须是 64 位十六进制（防注入进日志/清单的任意字符）

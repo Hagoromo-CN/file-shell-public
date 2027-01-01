@@ -14,6 +14,31 @@ const BAD_CHARS: &str = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0
 /// Windows 保留的设备名，用作文件名会出问题。
 const RESERVED: &str = "CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9 LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9";
 
+/// T04: 单一文件名校验口径 —— 按"分量"判断，不用子串 ".."（会误杀 a..b.txt）。
+/// 单段名：拒绝空、"."、".."、含 '/' 或 '\\'、含 NUL/控制字符、Windows 盘符形如 "C:"。
+pub fn is_safe_component(raw: &str) -> bool {
+    if raw.is_empty() || raw == "." || raw == ".." {
+        return false;
+    }
+    if raw.contains('/') || raw.contains('\\') {
+        return false;
+    }
+    if raw.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    // Windows 保留盘符形如 "C:" / "C:foo"
+    let b: Vec<char> = raw.chars().take(2).collect();
+    !(b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == ':')
+}
+
+/// T04: 相对路径校验（报备清单的 path 字段）：逐段都必须安全，且不得为绝对路径。
+pub fn is_safe_rel_path(raw: &str) -> bool {
+    if raw.starts_with('/') || raw.starts_with('\\') {
+        return false;
+    }
+    raw.split(['/', '\\']).all(is_safe_component)
+}
+
 /// 把上传方给的文件名清理成安全可用的名字。
 ///
 /// 与 Python 版 safe_name 行为逐条对齐：

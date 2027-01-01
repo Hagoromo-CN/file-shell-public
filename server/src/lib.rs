@@ -263,8 +263,11 @@ pub async fn api_dir_set(Json(body): Json<DirBody>) -> Json<serde_json::Value> {
         return Json(serde_json::json!({"ok": false, "detail": "目录不能为空"}));
     }
     let path = PathBuf::from(&dir);
-    // T1.1: reject path traversal
-    if dir.contains("..") {
+    // T04: 按分量判断 —— 旧 dir.contains("..") 会拒掉 /home/a..b 这类合法目录
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return Json(serde_json::json!({"ok": false, "detail": "不允许路径穿越"}));
     }
     // T1.1: whitelist -- only allow paths under allow_root
