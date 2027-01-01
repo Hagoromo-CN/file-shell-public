@@ -685,11 +685,15 @@ fn pin_global_locked() -> bool {
 fn pin_record_global_failure() {
     let now = now_secs_u64();
     let mut g = PIN_GLOBAL.lock().unwrap();
-    if now >= g.1 + PIN_GLOBAL_WINDOW_SECS {
+    // U2.1: 锁定窗口过后必须立刻清零重来 —— 否则计数停在 >MAX 上永远不会再等于 MAX，
+    //       出现"锁定到期后到窗口到期前"的 30s 全程放行（dead zone）。
+    let lock_expired = g.0 >= PIN_GLOBAL_MAX && now >= g.1 + PIN_GLOBAL_LOCK_SECS;
+    let window_expired = g.0 < PIN_GLOBAL_MAX && now >= g.1 + PIN_GLOBAL_WINDOW_SECS;
+    if lock_expired || window_expired {
         *g = (0, now);
     }
     g.0 += 1;
-    if g.0 == PIN_GLOBAL_MAX {
+    if g.0 >= PIN_GLOBAL_MAX {
         g.1 = now;
         logger::log(
             logger::Level::Info,
