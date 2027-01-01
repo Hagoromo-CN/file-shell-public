@@ -24,7 +24,9 @@ fi
 for f in server/tests/*.rs ; do
   t=$(grep -cE "^#\[tokio::test|^#\[test\]" "$f" || true)
   g=$(grep -c "let (_g," "$f" || true)
-  uses_env=$(grep -c "env_setup" "$f" || true)
+  # T07.1: 文件触碰进程级状态（env_setup 或直接 build_router/external_router/
+  # set_var）就必须每测试一守卫；纯函数单测（如 names.rs）豁免。
+  uses_env=$(grep -cE "env_setup|build_router|build_external_router|set_var" "$f" || true)
   if [ "$t" -gt 0 ] && [ "$uses_env" -gt 0 ] && [ "$g" -lt "$t" ]; then
     echo "FAIL: $f has $t tests but only $g named guards (let (_g," >&2
     fail=1

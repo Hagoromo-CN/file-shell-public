@@ -488,9 +488,8 @@ async fn cors_local(
         );
         response.headers_mut().insert(
             axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
-            axum::http::HeaderValue::from_static(
-                "x-pin, x-download-token, content-type, x-fs-shell",
-            ),
+            // T07.1: x-fs-shell 已无语义（T00 删了豁免），不再列入白名单
+            axum::http::HeaderValue::from_static("x-pin, x-download-token, content-type"),
         );
         return response;
     }
