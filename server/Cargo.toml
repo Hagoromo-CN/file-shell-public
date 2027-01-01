@@ -30,7 +30,7 @@ futures-util = "0.3"
 # channel 流的 ReceiverStream（下载流式读取用）
 tokio-stream = "0.1"
 # SHA-256 传输完整性校验（RustCrypto 审计实现）
-sha2 = "0.10"
+sha2 = "0.11"
 # 编译期内嵌 static/ 目录（include_dir!）：自动发现所有文件，
 # 不再需要每次 Vite 构建后手动更新 include_bytes! 文件名
 include_dir = "0.7"
