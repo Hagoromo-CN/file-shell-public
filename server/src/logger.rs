@@ -63,6 +63,14 @@ impl<T> BoundedQueue<T> {
 /// 日志通道 sender（全局，主程序通过它发日志）
 static LOG_SENDER: OnceLock<BoundedQueue<LogMsg>> = OnceLock::new();
 
+/// U7.1: 测试接缝 —— 写线程被 spawn 的次数（跨平台，不依赖 /proc 线程名）
+static WRITER_SPAWNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// U7.1: 读取写线程 spawn 次数
+pub fn writer_spawn_count() -> u32 {
+    WRITER_SPAWNS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// 日志目录：运行时目录下 .logs/
 fn log_dir() -> PathBuf {
     crate::runtime_dir().join(".logs")
@@ -166,6 +174,7 @@ pub fn init() {
     if LOG_SENDER.set(queue).is_err() {
         return;
     }
+    WRITER_SPAWNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     std::thread::Builder::new()
         .name("file-shell-logger".into())
         .spawn(move || {
