@@ -254,11 +254,27 @@ pub async fn confirm(
         //      回滚只删这里，禁止二次推导（unique_path 会算成 name(1).ext 而删空）。
         let mut landed_paths: Vec<std::path::PathBuf> = Vec::new();
         let mut corrupted = Vec::new();
+        // W1: 一个字节都没上传的文件 —— 不得静默跳过，必须报 missing。
+        //     分片文件经 session 落地（无 staged 文件），先收集会话覆盖的文件名，
+        //     它们不算 missing（否则正常分片单会被误判为"零上传"）。
+        let mut session_files: Vec<String> = Vec::new();
+        for sid in &m.sessions {
+            if let Ok(text) = std::fs::read_to_string(crate::chunked::session_dir_unchecked(sid).join("meta.json")) {
+                if let Ok(meta) = serde_json::from_str::<crate::chunked::Meta>(text.as_str()) {
+                    session_files.push(meta.filename.clone());
+                }
+            }
+        }
+        let mut missing: Vec<String> = Vec::new();
         for f in &m.files {
             let staged_name = crate::filenames::staged_name_for(&f.name, f.path.as_deref());
             let staged = dir.join(&staged_name);
             if !staged.is_file() {
-                continue; // file not uploaded yet
+                // W1: 零上传 = 缺失 —— 但分片文件经 session 落地，不算缺失
+                if !session_files.iter().any(|n| n == &f.name) {
+                    missing.push(f.name.clone());
+                }
+                continue;
             }
             // T02: fail-closed —— 读不到暂存文件就等于校验失败，不再"跳过校验继续落地"
             if let Some(expected) = &f.sha256 {
@@ -286,6 +302,8 @@ pub async fn confirm(
         }
 
         // If any corrupted, abort -- no files land, status stays pending
+        // W1: copy 失败的文件也计入 missing（corrupted 非空时下面提前 return，missing 已含）
+        missing.extend(corrupted.iter().cloned());
         if !corrupted.is_empty() {
             let _ = std::fs::remove_dir_all(&staging_dir);
             // Clean up staged files for corrupted entries
@@ -377,8 +395,20 @@ pub async fn confirm(
             })));
         }
 
-        // R1: mark accepted only when no session is left pending
-        if pending_sessions.is_empty() {
+        // W1: missing 非空时整单不确认 —— manifest 保持 pending，不写 accepted
+        if !missing.is_empty() {
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "accepted": false,
+                "landed": landed,
+                "missing": missing,
+                "pending_sessions": pending_sessions,
+                "detail": "部分文件未上传，整单未确认"
+            })));
+        }
+
+        // R1: mark accepted only when no session is left pending 且清单文件全部落地
+        if pending_sessions.is_empty() && missing.is_empty() {
             m.status = "accepted".to_string();
         }
         let _ = std::fs::write(
@@ -387,8 +417,9 @@ pub async fn confirm(
         );
         Ok(Json(serde_json::json!({
             "ok": true,
-            "accepted": pending_sessions.is_empty(),
+            "accepted": pending_sessions.is_empty() && missing.is_empty(),
             "landed": landed,
+            "missing": missing,
             "pending_sessions": pending_sessions,
         })))
     } else {
