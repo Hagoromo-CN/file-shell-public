@@ -44,5 +44,9 @@ async fn stale_token_does_not_lock_self() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK, "legit download must still work");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "legit download must still work"
+    );
 }
