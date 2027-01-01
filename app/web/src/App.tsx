@@ -479,15 +479,26 @@ export default function App() {
     if (!pending) return
     try {
       const data = await confirmRequest(pending.id, accept)
-      if (data.ok) {
-        setPending(null)
-        // C14: landed count -- confirm response for single-shot; for chunked
-        // sessions files land via commit, so fall back to manifest file count
-        const landedCount = data.landed?.length || pending.files.length
-        if (accept) showToast(`已接收 ${landedCount} 个文件`, 'ok')
-        else showToast('已拒绝', 'warn')
+      // U8: 失败必须可见 —— 原来只判 data.ok，失败时界面毫无反应
+      if (data.ok !== true) {
+        showToast(data.detail || '确认失败', 'err')
+        return
       }
-    } catch { showToast('确认失败', 'err') }
+      setPending(null)
+      // U8: ?? 而非 ||：落地 0 个时不能回退成 manifest 数量
+      const landedCount = data.landed?.length ?? pending.files.length
+      if (!accept) {
+        showToast('已拒绝', 'warn')
+      } else if (data.accepted === false) {
+        // 分片会话未聚齐：文件尚未落地，不能报"已接收"
+        const n = data.pending_sessions?.length ?? 0
+        showToast(`部分文件待重传（${n} 个会话未完成）`, 'warn')
+      } else {
+        showToast(`已接收 ${landedCount} 个文件`, 'ok')
+      }
+    } catch (e: any) {
+      showToast(`确认失败：${e.message ?? '未知错误'}`, 'err')
+    }
   }
 
   // 连接状态
