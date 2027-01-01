@@ -83,11 +83,18 @@ RID0=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
     -d "{\"files\":[{\"name\":\"neg.bin\",\"size\":12582912,\"sha256\":\"$SHA_NEG\"}]}" \
     "http://127.0.0.1:$PORT_EXT/api/upload/request" | python3 -c 'import sys,json;print(json.load(sys.stdin)["request_id"])')
 SESS0=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
-CODE0=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
+RESP0=$(curl -s -w '\n%{http_code}' -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
     -F "session=$SESS0" -F "request=$RID0" -F "filename=neg.bin" -F "size=12582912" \
     -F "index=0" -F "total=1" -F "chunk=@$RT/neg12.bin" \
     "http://127.0.0.1:$PORT_EXT/api/upload/chunk")
-if [ "$CODE0" = "400" ]; then pass "s2a: single-chunk 12MB rejected (400, chunk-size guard)"; else fail "s2a: expected 400, got $CODE0"; fi
+CODE0=$(printf '%s' "$RESP0" | tail -1)
+BODY0=$(printf '%s' "$RESP0" | sed '$d')
+# T10: 拒因必须命中（实测 body: {"detail":"分片 0 大小不符：期望 2097152 字节，实际 12582912 字节"}）
+if [ "$CODE0" = "400" ] && printf '%s' "$BODY0" | grep -qE 'chunk|size|分片|过大'; then
+    pass "s2a: single-chunk 12MB rejected (400 + 拒因)"
+else
+    fail "s2a: expected 400 with reject reason, got $CODE0 body=$BODY0"
+fi
 head -c 12582912 /dev/urandom > "$RT/s2.bin"
 SHA2=$(sha256sum "$RT/s2.bin" | cut -d' ' -f1)
 RID=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
