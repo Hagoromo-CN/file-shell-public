@@ -165,10 +165,16 @@ export default function App() {
   }, [])
 
   // ---- 轮询（C13: merged single heartbeat; C11: failure counting）----
+  // W3: infoError —— /api/info 失败时按 external 保守（不得露出服务器端入口）
+  const [infoError, setInfoError] = useState(false)
+  const retryInfo = () => {
+    setInfo(null); setInfoError(false)
+    fetchInfo().then(i => { setInfo(i); setInfoError(false) }).catch(() => setInfoError(true))
+  }
   useEffect(() => {
     if (role === 'role') {
-      // U7: 角色选择屏也需要 info（external 门禁依赖 info.mode）——做一次预取，不启轮询
-      fetchInfo().then(setInfo).catch(() => {})
+      // U7/W3: 角色选择屏也需要 info（external 门禁依赖 info.mode）——预取，失败标 infoError
+      fetchInfo().then(i => { setInfo(i); setInfoError(false) }).catch(() => setInfoError(true))
       return
     }
     if (role !== 'server' && role !== 'receiver') return
@@ -534,7 +540,17 @@ export default function App() {
   }, [role])
 
   // ---- 渲染 ----
-  if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={displayPin} T={T} external={info?.mode === 'external'} />
+  if (role === 'role') {
+    // W3: info 未定 → 门禁 fail-closed，先不渲染角色选择（external 判定 undefined 等于放行）
+    if (!info) return (
+      <div className="fixed inset-0 bg-bg flex flex-col items-center justify-center gap-3" data-testid="role-loading">
+        <p className="text-sm text-muted">加载中…</p>
+        <button data-testid="role-retry" onClick={retryInfo}>重试</button>
+      </div>
+    )
+    // W3: infoError 按 external 保守处理（外部页拿不到 info 时不得露出服务器端入口）
+    return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={displayPin} T={T} external={infoError ? true : info.mode === 'external'} />
+  }
   if (role === 'receiver' && !sessionStorage.getItem('fs_pin')) return <PinOverlay pin={pinInput} setPin={setPinInput} error={pinError} onSubmit={submitPin} onBack={() => setRole('role')} T={T} />
   // T03-A: 跨源接收已被浏览器预检挡住（cors_external 无 ACAO），本机只做发送。
   // 接收请在手机浏览器直接打开下面这个地址，同源访问即可。
