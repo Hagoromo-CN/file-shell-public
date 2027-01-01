@@ -120,6 +120,14 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test || exit 1
 
+  # T06: tag 名与 server/Cargo.toml 版本一致性（PR 也跑；历史 tag 豁免）
+  tag-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, fetch-tags: true }
+      - run: bash -n scripts/check-tag-version.sh && bash scripts/check-tag-version.sh
+
   # R7: three-platform packaging (artifacts only; release triggered manually)
   package:
     runs-on: ${{ matrix.os }}
