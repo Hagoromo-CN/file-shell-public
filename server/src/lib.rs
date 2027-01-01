@@ -534,10 +534,11 @@ async fn cors_external(
     response
 }
 
-/// T0.2: External-facing router -- SENDER-SIDE ONLY.
+/// T0.2/T07: External-facing router -- SENDER-SIDE ONLY.
 /// External port (0.0.0.0:port+1) exposes only: /, /static, /api/info,
-/// /api/upload/request, /api/upload/chunk, /api/upload/status, /api/upload/commit,
-/// /download/{filename}. All data endpoints require PIN gate.
+/// /api/upload/request, /api/upload/chunk, /api/upload/status, /api/upload/commit.
+/// T07: 下载端点已从 external 删除（D-1: 外部只做发送；下载仅 local 端口）。
+/// All data endpoints require PIN gate.
 /// NOT exposed: /api/pin, /api/hotspot, /api/logs, /api/pin/set, /api/dir,
 /// /api/files, /api/upload (single), /api/upload/requests, /api/upload/confirm,
 /// /api/clipboard, /api/clipboard/send, /api/download-token.
@@ -572,8 +573,7 @@ pub fn build_external_router(port: u16) -> Router {
             "/api/upload/commit",
             post(chunked::upload_commit).layer(pin_gate.clone()),
         )
-        // Download (requires PIN or token)
-        .route("/download/{filename}", get(api::download))
+        // T07: /download 已从 external 删除（D-1: 外部只做发送；下载仅 local 端口）
         .layer(axum::middleware::from_fn(logger::request_log_middleware))
         .layer(axum::middleware::from_fn(cors_external))
         .with_state(AppState {

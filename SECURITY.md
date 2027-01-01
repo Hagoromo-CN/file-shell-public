@@ -22,7 +22,7 @@ git filter-repo --path .apk-sign --path .verify-apk.apk --invert-paths
 local  router (0.0.0.0:8765)：/api/info, /api/pin, /api/hotspot, /api/auth/check, /api/files,
   /api/upload*, /api/dir*, /api/clipboard*, /api/logs, /api/pin/set, /api/download-token, /download/*
 external router (0.0.0.0:8766)：/api/info(脱敏), /api/auth/check, /api/upload/request,
-  /api/upload/chunk, /api/upload/status, /api/upload/commit, /download/*
+  /api/upload/chunk, /api/upload/status, /api/upload/commit   （/download/* 仅 local 端口；外部只做发送）
 外部页面只做发送：不提供文件列表、不提供 download-token、不提供剪贴板。
 明文 HTTP：局域网内可被同网段嗅探，PIN 仅为防误连与防随手访问，不是传输加密。
 ```

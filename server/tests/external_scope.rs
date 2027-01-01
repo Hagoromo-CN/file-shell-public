@@ -324,3 +324,28 @@ async fn external_no_hotspot() {
         "/api/hotspot must 404 on external (returns plaintext WiFi password)"
     );
 }
+
+// T07: external 不得有任何下载端点（D-1: 外部只做发送）
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn external_has_no_download_route() {
+    let (_g, _local, rt, pin) = common::env_setup();
+    let dl = rt.path().join("downloads");
+    std::fs::create_dir_all(&dl).unwrap();
+    std::fs::write(dl.join("secret.bin"), vec![1u8; 32]).unwrap();
+    let res = build_external_router(8766)
+        .oneshot(
+            Request::builder()
+                .uri("/download/secret.bin")
+                .header("x-pin", pin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "external /download 必须 404"
+    );
+}
