@@ -46,11 +46,12 @@ export async function fsFetch(url: string, options?: RequestInit): Promise<Respo
 // ---- Types ----
 
 export interface InfoResp {
-  hostname: string
+  mode: 'local' | 'external'
+  hostname?: string
   port: number
-  ips: string[]
-  urls: string[]
-  download_dir: string
+  ips?: string[]
+  urls?: string[]
+  download_dir?: string
 }
 
 export interface FileItem {
@@ -85,6 +86,12 @@ export async function fetchPin(): Promise<string> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const data = await res.json()
   return data.pin || ''
+}
+
+// T01b: PIN 校验专用端点（external 没有 /api/files）
+export async function authCheck(): Promise<boolean> {
+  const res = await fsFetch('/api/auth/check')
+  return res.ok
 }
 
 export async function fetchFiles(): Promise<{ count: number; files: FileItem[] }> {

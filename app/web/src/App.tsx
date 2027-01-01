@@ -7,6 +7,7 @@ import {
   fetchInfo, fetchPin, fetchFiles, fetchPending, confirmRequest,
   requestUpload, setPin, setDir, fetchLogs, sendClipboard, fetchClipboard,
   currentPin, fsFetch, setBaseUrl, fetchDownloadToken, fetchDirList, getClientId, isExternalMode,
+  authCheck,
   type InfoResp, type FileItem, type PendingRequest,
 } from './lib/api'
 import { t, type Lang } from './lib/i18n'
@@ -110,6 +111,8 @@ export default function App() {
 
   // 信息
   const [info, setInfo] = useState<InfoResp | null>(null)
+  // T01b: 外部页面（mode === 'external'）—— 接收侧 UI 用它遮蔽（T01c）
+  const [extPage, setExtPage] = useState(false)
   const [files, setFiles] = useState<FileItem[]>([])
   const [pending, setPending] = useState<PendingRequest | null>(null)
   const [clipText, setClipText] = useState('')
@@ -176,6 +179,8 @@ export default function App() {
           fetchClipboard(),
         ])
         setInfo(info)
+        // T01b: 按 mode 判定外部页面（不再靠 baseUrl 猜）
+        setExtPage(info.mode === 'external')
         setFiles(filesData.files)
         const filtered = pendingData.requests.filter(r => !selfRequestIds.current.has(r.id))
         setPending(filtered.length ? filtered[filtered.length - 1] : null)
@@ -251,8 +256,8 @@ export default function App() {
     if (!/^\d{6}$/.test(pinInput)) { setPinError('PIN 是 6 位数字'); return }
     sessionStorage.setItem('fs_pin', pinInput)
     try {
-      const res = await fsFetch('/api/files')
-      if (res.ok) { setDisplayPin(pinInput); setRole('receiver') }
+      const ok = await authCheck()
+      if (ok) { setDisplayPin(pinInput); setRole('receiver') }
       else { setPinError('PIN 不正确') }
     } catch { setPinError('网络错误') }
   }
@@ -327,9 +332,9 @@ export default function App() {
       })
       xhr.addEventListener('load', () => {
         if (xhr.status >= 200 && xhr.status < 300) resolve()
-        else if (xhr.status === 404 && isExternalMode()) {
-          // S1: 兜底也走真分片（兜底可能承载 >2MB，单分片会被服务端 400）
-          console.warn('[fs] /api/upload 404 in external mode, falling back to sendChunked')
+        else if (xhr.status === 404) {
+          // T01b: 兜底不再依赖模式判断（isExternalMode 在直接开 http://IP:8766 时永远为 false）
+          console.warn('[fs] /api/upload 404, falling back to sendChunked')
           sendChunked(file, path, requestId).then(resolve).catch(reject)
         }
         else reject(new Error(`HTTP ${xhr.status}`))
@@ -424,8 +429,8 @@ export default function App() {
       sessionStorage.setItem('fs_pin', displayPin)
     }
     try {
-      const check = await fsFetch('/api/files')
-      if (!check.ok) { showToast(T.pinInvalid, 'err'); return }
+      const ok = await authCheck()
+      if (!ok) { showToast(T.pinInvalid, 'err'); return }
     } catch { showToast(T.netErr, 'err'); return }
 
     setSending(true)
@@ -600,11 +605,11 @@ export default function App() {
               <span className="text-xs text-muted">{netDown ? T.netErr : (role === 'server' ? '服务器已就绪，等待对端连接' : '已连接到服务器')}</span>
             </div>
             <p className="text-xs text-muted mb-3">{role === 'server' ? T.addressHint : T.addrHintReceiver}</p>
-            {info.urls.length === 0 ? (
+            {(info?.urls ?? []).length === 0 ? (
               <p className="text-xs text-muted">{T.noAddress}</p>
             ) : (
               <div className="space-y-2">
-                {info.urls.map((url, i) => (
+                {(info?.urls ?? []).map((url, i) => (
                   <div key={i} className="flex items-center gap-2 bg-card-2 rounded-lg px-3 py-2">
                     <span className="text-xs text-muted w-10">{i === 0 ? T.priority : T.alt(i)}</span>
                     <span className="text-sm flex-1 truncate">{url}</span>
