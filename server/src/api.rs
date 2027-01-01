@@ -200,6 +200,8 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
     let mut request_id: Option<String> = None;
     // T3.2: stream files to temp files on disk -- no full buffering
     let mut files: Vec<(String, std::path::PathBuf, u64)> = Vec::new();
+    // W2: 临时名序号 —— 同一请求里两个同名文件共用临时路径会互相截断
+    let mut seq: u32 = 0;
     let mut staged_dir: Option<std::path::PathBuf> = None;
 
     loop {
@@ -234,7 +236,9 @@ pub async fn upload(mut multipart: Multipart) -> Result<Json<serde_json::Value>,
             let sdir = staged_dir.clone().ok_or_else(|| {
                 api_error(StatusCode::BAD_REQUEST, "request id must come before files")
             })?;
-            let temp_name = format!(".upload-{}.tmp", safe_name(&filename));
+            seq += 1;
+            // W2: 临时名必须每字段唯一 —— 同名文件共用临时路径会互相截断
+            let temp_name = format!(".upload-{seq}-{}.tmp", safe_name(&filename));
             let temp_path = sdir.join(&temp_name);
             let mut file = std::fs::File::create(&temp_path).map_err(|e| {
                 api_error(
