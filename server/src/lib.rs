@@ -12,7 +12,7 @@ pub mod filenames;
 pub mod logger;
 pub mod netinfo;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -46,39 +46,50 @@ pub fn runtime_dir() -> PathBuf {
         .to_path_buf()
 }
 
+/// T08: 会话 TTL 30min（4 次中断上传最多堵 30 分钟，不再是 2h）
+pub const SESSION_TTL_SECS: f64 = 30.0 * 60.0;
+
 /// 启动时清理残留会话：手机传了一半断线、程序被直接关掉，
-/// .uploads 里会留下没拼完的分片。超过 24 小时的直接删。
-pub fn sweep_stale_sessions() {
-    let uploads = runtime_dir().join(".uploads");
+/// .uploads 里会留下没拼完的分片。超过 TTL 的直接删。
+/// T08: 纯函数 —— 可注入 root 与 now，便于单测（无全局、无 env）。
+/// R 返回值 = 实际删除的目录数，便于调用方记录与测试断言。
+pub fn sweep_sessions_at(root: &Path, now: SystemTime, ttl_secs: f64) -> usize {
+    let mut removed = 0;
+    let uploads = root.join(".uploads");
     if !uploads.is_dir() {
-        return;
+        return 0;
     }
-    let _now = now_secs();
-    // R2.3: session TTL tightened 24h -> 2h (pending keeps 1h in sweep_stale_pending)
-    let ttl: f64 = 2.0 * 3600.0;
-    if let Ok(entries) = std::fs::read_dir(&uploads) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // R2.1: manifest staging dirs (_pending) are not sessions
-            if name.is_empty() || name.starts_with('.') || name.starts_with('_') {
-                continue;
-            }
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            if let Ok(meta) = entry.metadata() {
-                if let Ok(mtime) = meta.modified() {
-                    // now - mtime = 文件距今多少秒（duration_since 要求 self >= earlier）
-                    if let Ok(age) = SystemTime::now().duration_since(mtime) {
-                        if age.as_secs_f64() > ttl {
-                            let _ = std::fs::remove_dir_all(&path);
+    let Ok(entries) = std::fs::read_dir(&uploads) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // R2.1: manifest staging dirs (_pending) are not sessions
+        if name.is_empty() || name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(mtime) = meta.modified() {
+                // now - mtime = 目录距今多少秒（duration_since 要求 self >= earlier）
+                if let Ok(age) = now.duration_since(mtime) {
+                    if age.as_secs_f64() > ttl_secs {
+                        if std::fs::remove_dir_all(&path).is_ok() {
+                            removed += 1;
                         }
                     }
                 }
             }
         }
     }
+    removed
+}
+
+pub fn sweep_stale_sessions() {
+    let _ = sweep_sessions_at(&runtime_dir(), SystemTime::now(), SESSION_TTL_SECS);
 }
 
 /// C8: sweep staging dirs older than 24h (runtime/staging/<id>)
