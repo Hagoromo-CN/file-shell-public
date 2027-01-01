@@ -135,6 +135,11 @@ pub fn init() {
         *LOG_LEVEL.lock().unwrap() = Level::Debug;
     }
 
+    // U7: 幂等 —— 已经初始化过就直接返回，避免每次 build_router 泄漏一个 10ms 轮询线程
+    if LOG_SENDER.get().is_some() {
+        return;
+    }
+
     // C7: bounded queue (4096) -- prevents unbounded memory growth under load
     let queue = BoundedQueue::<LogMsg>::new(4096);
 
@@ -158,7 +163,9 @@ pub fn init() {
     let _ = queue.try_push(msg);
 
     // 存全局 queue，再 spawn 写线程
-    let _ = LOG_SENDER.set(queue);
+    if LOG_SENDER.set(queue).is_err() {
+        return;
+    }
     std::thread::Builder::new()
         .name("file-shell-logger".into())
         .spawn(move || {
