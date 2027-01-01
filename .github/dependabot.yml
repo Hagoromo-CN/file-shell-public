@@ -1,4 +1,6 @@
 # dependabot.yml -- automated dependency updates
+# T15: semver-major 全部人工审批（patch/minor 照旧自动提）；crypto 相邻依赖
+#     （sha2/getrandom/serde_json）的 major 必须单 PR + 单验收，不得批量合并
 version: 2
 updates:
   # npm dependencies (app/web)
@@ -7,6 +9,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # Cargo dependencies (server)
   - package-ecosystem: cargo
@@ -14,6 +19,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # Cargo dependencies (app/src-tauri)
   - package-ecosystem: cargo
@@ -21,3 +29,6 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
