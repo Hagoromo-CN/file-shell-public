@@ -34,6 +34,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
+      # T09: 全脚本语法门禁（bash -n / node --check；上一轮 e2e.sh 语法错由此漏网）
+      - name: script syntax
+        run: bash scripts/check-syntax.sh
       # T1.6: 结构守卫 -- 测试串行守卫必须由调用方具名持有，禁止 helper 吞锁
       - name: test isolation guard
         run: bash scripts/check-test-isolation.sh
