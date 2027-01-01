@@ -526,6 +526,17 @@ pub fn assemble_session(session: &str) -> Result<Assembled, Response> {
             }
         }
     }
+    // T02: manifest 与 meta 都拿不到 sha → 拒绝整单（旧行为是跳过校验直接落地）
+    let expected_sha: String = match expected_sha {
+        Some(s) => s,
+        None => {
+            return Err(crate::api_error_code(
+                StatusCode::BAD_REQUEST,
+                "SHA-256 必填",
+                "sha_required",
+            ))
+        }
+    };
     let total = meta.total;
     let size = meta.size;
     for i in 0..total {
@@ -605,7 +616,9 @@ pub fn assemble_session(session: &str) -> Result<Assembled, Response> {
     drop(out);
 
     // SHA-256 verification after assembly (R1: same behavior as before)
-    if let Some(expected_sha) = &expected_sha {
+    // T02: 到这里 expected_sha 一定是 String，校验无条件执行
+    {
+        let expected_sha = &expected_sha;
         let actual = {
             use sha2::{Digest, Sha256};
             let mut hasher = Sha256::new();

@@ -97,10 +97,19 @@ pub async fn upload_request(
                 return Err(api_error(StatusCode::BAD_REQUEST, "path 含非法字符"));
             }
         }
-        // 哈希必须是 64 位十六进制（防注入进日志/清单的任意字符）
-        if let Some(h) = &f.sha256 {
-            if h.len() != 64 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Err(api_error(StatusCode::BAD_REQUEST, "SHA-256 格式不合法"));
+        // T02: SHA 必填 —— 缺省即完全不校验（fail-open）
+        match &f.sha256 {
+            Some(h) => {
+                if h.len() != 64 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(api_error(StatusCode::BAD_REQUEST, "SHA-256 格式不合法"));
+                }
+            }
+            None => {
+                return Err(crate::api_error_code(
+                    StatusCode::BAD_REQUEST,
+                    "SHA-256 必填",
+                    "sha_required",
+                ))
             }
         }
     }
@@ -248,15 +257,20 @@ pub async fn confirm(
             if !staged.is_file() {
                 continue; // file not uploaded yet
             }
-            // SHA-256 verify (if provided)
+            // T02: fail-closed —— 读不到暂存文件就等于校验失败，不再"跳过校验继续落地"
             if let Some(expected) = &f.sha256 {
-                if let Ok(data) = std::fs::read(&staged) {
-                    let actual = sha256_hex(&data);
-                    if actual != *expected {
+                let data = match std::fs::read(&staged) {
+                    Ok(d) => d,
+                    Err(_) => {
                         corrupted.push(f.name.clone());
                         let _ = std::fs::remove_file(&staged);
                         continue;
                     }
+                };
+                if sha256_hex(&data) != *expected {
+                    corrupted.push(f.name.clone());
+                    let _ = std::fs::remove_file(&staged);
+                    continue;
                 }
             }
             // Copy to staging area (phase 1)

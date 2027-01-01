@@ -599,6 +599,16 @@ pub fn api_error(status: StatusCode, detail: &str) -> Response {
     (status, Json(body)).into_response()
 }
 
+/// T02: 带机器可判别 code 的错误 —— 前端必须能区分"缺 sha"与"缺分片（可续传）"，
+/// 两者的裸 400 会让发送端把"缺 sha"当成"还没传完"而无限重试。
+pub fn api_error_code(status: StatusCode, detail: &str, code: &str) -> Response {
+    (
+        status,
+        Json(serde_json::json!({ "detail": detail, "code": code })),
+    )
+        .into_response()
+}
+
 /// 手工设置响应头（Range 的 Content-Range、Accept-Ranges 等）。
 pub fn headers(entries: Vec<(&'static str, String)>) -> axum::http::HeaderMap {
     let mut map = axum::http::HeaderMap::new();
