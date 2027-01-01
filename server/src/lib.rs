@@ -399,6 +399,10 @@ pub fn build_router_with_state(port: u16, _pin: String) -> Router {
         .route("/api/dir/list", get(api_dir_list).layer(pin_gate.clone()))
         .route("/api/files", get(api::list_files).layer(pin_gate.clone()))
         .route(
+            "/api/auth/check",
+            get(api::auth_check).layer(pin_gate.clone()),
+        )
+        .route(
             "/api/upload",
             post(api::upload).layer(big_body).layer(pin_gate.clone()),
         )
@@ -550,6 +554,11 @@ pub fn build_external_router(port: u16) -> Router {
         .route("/", get(api::index))
         .route("/static/{path}", get(api::static_files))
         .route("/api/info", get(api::info))
+        // T01a: PIN 校验专用端点（external 页面在知道 PIN 前就要能校验）
+        .route(
+            "/api/auth/check",
+            get(api::auth_check).layer(pin_gate.clone()),
+        )
         // Sender-side upload endpoints (require PIN)
         .route(
             "/api/upload/request",

@@ -328,6 +328,12 @@ pub fn parse_range(header: &str, file_size: u64) -> Option<(u64, u64)> {
 /// T2.2: accepts ?dt=<token> query param. The token is one-time, so a SECOND request
 /// (i.e. a cross-request resume) will be rejected -- resume means "restart the download", not
 /// "continue with the same token".
+/// T01a: PIN 校验专用端点（external 没有 /api/files，前端不能拿它当校验器）。
+/// 挂在 pin_gate 后面 —— 能走到这里就说明 PIN 已经通过。
+pub async fn auth_check() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "ok": true }))
+}
+
 pub async fn download(
     State(_state): State<AppState>,
     UrlPath(filename): UrlPath<String>,
