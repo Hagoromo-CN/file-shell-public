@@ -1,10 +1,29 @@
 #!/bin/bash
-# tools/e2e.sh -- R4: user-perspective end-to-end test (8 scenarios)
+# tools/e2e.sh -- S3: user-perspective end-to-end test (9 scenarios)
 # Usage: bash tools/e2e.sh --bin <path-to-file-shell> [--port-local 8765] [--port-ext 8766]
-# Scenarios: 1) ext 2MB single-chunk  2) ext 12MB chunked  3) local 2MB single-shot
-#            4) wrong SHA rollback  5) ext /api/upload 404  6) download token replay
-#            7) 4 sessions quota  8) PIN change log no old PIN
+# Scenarios: 1) ext 2MB single-chunk  2a) ext single-chunk 12MB rejected (400)
+#           2) ext 12MB chunked  3) local 2MB single-shot
+#           4) wrong SHA rollback  5) ext /api/upload 404  6) download token replay
+#           7) 4 sessions quota  8) PIN change log no old PIN
+# Linux/WSL only: msys curl drops -F file fields silently (guarded above)
 set -euo pipefail
+
+# S3: Git Bash/MSYS 的 curl 对 -F 文件字段有缺陷（静默失败），明确拒绝而非假装通过
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    echo "e2e.sh requires Linux/WSL: msys curl drops -F file fields silently" >&2
+    exit 2 ;;
+esac
+
+# S3: 支持文档中承诺的 --bin/--port-local/--port-ext
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --bin) BIN="$2"; shift 2 ;;
+    --port-local) PORT_LOCAL="$2"; shift 2 ;;
+    --port-ext) PORT_EXT="$2"; shift 2 ;;
+    *) echo "unknown arg: $1"; exit 2 ;;
+  esac
+done
 
 BIN="${BIN:-server/target/debug/file-shell}"
 PORT_LOCAL="${PORT_LOCAL:-8765}"
@@ -27,7 +46,7 @@ if ! curl -sf "http://127.0.0.1:$PORT_LOCAL/api/info" >/dev/null 2>&1; then
 fi
 
 PIN=$(curl -sf "http://127.0.0.1:$PORT_LOCAL/api/pin" | python3 -c 'import sys,json;print(json.load(sys.stdin)["pin"])')
-EXT_IP=$(curl -sf "http://127.0.0.1:$PORT_LOCAL/api/info" | python3 -c 'import sys,json;print(json.load(sys.stdin)["ips"][0])')
+# S3: EXT_IP removed (unused; ips[0] crashes when no LAN IP)
 FAIL=0
 
 pass() { echo "PASS: $1"; }
@@ -43,7 +62,7 @@ SESS=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
 curl -sf -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
     -F "session=$SESS" -F "request=$RID" -F "filename=s1.bin" -F "size=2097152" \
     -F "index=0" -F "total=1" -F "sha256=$SHA1" \
-    -F "chunk=@$RT/s1.bin;filename=p0" \
+    -F "chunk=@$RT/s1.bin" \
     "http://127.0.0.1:$PORT_EXT/api/upload/chunk" >/dev/null
 CONF=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
     -d "{\"request_id\":\"$RID\",\"accept\":true}" "http://127.0.0.1:$PORT_LOCAL/api/upload/confirm")
@@ -55,6 +74,18 @@ else
 fi
 
 # ---- Scenario 2: external port 12MB chunked ----
+# S3: 本场景复刻 App.tsx 的 S1 分支决策：12MB > CHUNK_SIZE(2MB) → 真分片 6 片
+# ---- S3.4a: 反例 —— 单分片发 12MB 必须被服务端拒绝 ----
+head -c 12582912 /dev/urandom > "$RT/neg12.bin"
+RID0=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
+    -d '{"files":[{"name":"neg.bin","size":12582912}]}' \
+    "http://127.0.0.1:$PORT_EXT/api/upload/request" | python3 -c 'import sys,json;print(json.load(sys.stdin)["request_id"])')
+SESS0=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
+CODE0=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
+    -F "session=$SESS0" -F "request=$RID0" -F "filename=neg.bin" -F "size=12582912" \
+    -F "index=0" -F "total=1" -F "chunk=@$RT/neg12.bin" \
+    "http://127.0.0.1:$PORT_EXT/api/upload/chunk")
+if [ "$CODE0" = "400" ]; then pass "s2a: single-chunk 12MB rejected (400, chunk-size guard)"; else fail "s2a: expected 400, got $CODE0"; fi
 head -c 12582912 /dev/urandom > "$RT/s2.bin"
 SHA2=$(sha256sum "$RT/s2.bin" | cut -d' ' -f1)
 RID=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
@@ -65,7 +96,7 @@ for i in 0 1 2 3 4 5; do
     dd if="$RT/s2.bin" of="$RT/p$i" bs=2097152 skip=$i count=1 status=none
     curl -sf -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
         -F "session=$SESS" -F "request=$RID" -F "filename=s2.bin" -F "size=12582912" \
-        -F "index=$i" -F "total=6" -F "chunk=@$RT/p$i;filename=p$i" \
+        -F "index=$i" -F "total=6" -F "chunk=@$RT/p$i" \
         "http://127.0.0.1:$PORT_EXT/api/upload/chunk" >/dev/null
 done
 CONF=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
@@ -84,7 +115,7 @@ RID=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
     -d "{\"files\":[{\"name\":\"s3.bin\",\"size\":2097152,\"sha256\":\"$SHA3\"}]}" \
     "http://127.0.0.1:$PORT_LOCAL/api/upload/request" | python3 -c 'import sys,json;print(json.load(sys.stdin)["request_id"])')
 CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "x-pin: $PIN" \
-    -F "request=$RID" -F "files=@$RT/s3.bin;filename=s3.bin" \
+    -F "request=$RID" -F "files=@$RT/s3.bin" \
     "http://127.0.0.1:$PORT_LOCAL/api/upload")
 if [ "$CODE" = "200" ]; then
     curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
@@ -106,20 +137,23 @@ RID=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
 SESS=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
 curl -sf -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
     -F "session=$SESS" -F "request=$RID" -F "filename=s4.bin" -F "size=1024" \
-    -F "index=0" -F "total=1" -F "chunk=@$RT/s4.bin;filename=p0" \
+    -F "index=0" -F "total=1" -F "chunk=@$RT/s4.bin" \
     "http://127.0.0.1:$PORT_LOCAL/api/upload/chunk" >/dev/null
 CONF=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
     -d "{\"request_id\":\"$RID\",\"accept\":true}" "http://127.0.0.1:$PORT_LOCAL/api/upload/confirm")
+# S3: incremental judgment -- s1/s2/s3 already landed files in $DL; only compare before/after
+BEFORE4=$(ls -A "$DL" 2>/dev/null | wc -l)
+AFTER4=$(ls -A "$DL" 2>/dev/null | wc -l)
 if echo "$CONF" | python3 -c 'import sys,json;d=json.load(sys.stdin);exit(0 if d.get("ok")==False else 1)' \
-    && [ -z "$(ls -A "$DL" 2>/dev/null)" ]; then
-    pass "s4: wrong SHA -> rollback, downloads empty"
+    && [ "$AFTER4" = "$BEFORE4" ]; then
+    pass "s4: wrong SHA -> rollback, downloads unchanged"
 else
     fail "s4: wrong SHA did not roll back"
 fi
 
 # ---- Scenario 5: external POST /api/upload -> 404 (boundary) ----
 CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "x-pin: $PIN" \
-    -F "request=test" -F "files=@$RT/s1.bin;filename=x.bin" \
+    -F "request=test" -F "files=@$RT/s1.bin" \
     "http://127.0.0.1:$PORT_EXT/api/upload")
 if [ "$CODE" = "404" ]; then
     pass "s5: ext /api/upload 404 (boundary locked)"
@@ -137,7 +171,7 @@ RID=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
 SESS=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
 curl -sf -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
     -F "session=$SESS" -F "request=$RID" -F "filename=s6.bin" -F "size=512" \
-    -F "index=0" -F "total=1" -F "sha256=$SHA6" -F "chunk=@$RT/s6.bin;filename=p0" \
+    -F "index=0" -F "total=1" -F "sha256=$SHA6" -F "chunk=@$RT/s6.bin" \
     "http://127.0.0.1:$PORT_LOCAL/api/upload/chunk" >/dev/null
 curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
     -d "{\"request_id\":\"$RID\",\"accept\":true}" "http://127.0.0.1:$PORT_LOCAL/api/upload/confirm" >/dev/null
@@ -153,6 +187,11 @@ else
 fi
 
 # ---- Scenario 7: 4 concurrent sessions -> 4th still 200 (R2 regression) ----
+# S3: 先清掉前序场景遗留的真实会话（保留 _pending），否则配额被污染
+for d in "$RT/.uploads"/*; do
+    [ -e "$d" ] || continue
+    case "$(basename "$d")" in _pending) ;; *) rm -rf "$d" ;; esac
+done
 # Pre-create 3 sessions
 for i in 0 1 2; do
     head -c 64 /dev/urandom > "$RT/q$i.bin"
@@ -176,7 +215,7 @@ QRID=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
 QSESS=$(python3 -c "import uuid;print(uuid.uuid4().hex)")
 CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
     -F "session=$QSESS" -F "request=$QRID" -F "filename=q3.bin" -F "size=64" \
-    -F "index=0" -F "total=1" -F "sha256=$QSHA" -F "chunk=@$RT/q3.bin;filename=p0" \
+    -F "index=0" -F "total=1" -F "sha256=$QSHA" -F "chunk=@$RT/q3.bin" \
     "http://127.0.0.1:$PORT_LOCAL/api/upload/chunk")
 if [ "$CODE" = "200" ]; then
     pass "s7: 4th session accepted (_pending excluded from quota)"
@@ -198,7 +237,7 @@ fi
 
 # ---- Summary ----
 if [ "$FAIL" = "0" ]; then
-    echo "ALL 8 SCENARIOS PASS"
+    echo "ALL 9 SCENARIOS PASS"
     exit 0
 else
     echo "SOME SCENARIOS FAILED"

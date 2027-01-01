@@ -74,6 +74,9 @@ app/src-tauri/installer/
 .probe-mpsc.rs
 probe_mpsc.rs
 
+# ---- S3: local shim dir (Windows env workaround; must never be committed) ----
+.tmp-bin/
+
 # ---- 测试文件 ----
 selftest-test.bin
 .test-srv-out.log
@@ -87,3 +90,6 @@ selftest-test.bin
 .srv-err.log
 .app-out.log
 .app-err.log
+
+# ---- user-uploaded instruction docs (never commit) ----
+File-Shell-*.md
