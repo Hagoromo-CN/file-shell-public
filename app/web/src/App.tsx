@@ -695,7 +695,8 @@ export default function App() {
           {statusText && <p className="text-sm mt-2">{statusText}</p>}
         </section>
 
-        {/* 剪贴板 */}
+        {/* 剪贴板（T01c: 外部页面只做发送，不显示接收侧） */}
+        {!extPage && (
         <section className="card p-4 animate-fade-in-up" style={{ animationDelay: '100ms' }}>
           <h2 className="text-sm font-semibold mb-2">📋 {T.clipboard}</h2>
           <textarea className="w-full bg-card-2 border border-line rounded-lg px-3 py-2 text-sm text-text placeholder:text-muted focus:border-accent focus:outline-none" rows={2} placeholder={T.clipPlaceholder}
@@ -711,8 +712,10 @@ export default function App() {
             </div>
           )}
         </section>
+        )}
 
-        {/* 已收到文件 */}
+        {/* 已收到文件（T01c: 外部页面不做接收） */}
+        {!extPage && (
         <section className="card p-4 animate-fade-in-up" style={{ animationDelay: '150ms' }}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold">{T.receivedFiles} <span className="text-xs text-muted">({files.length})</span></h2>
@@ -744,14 +747,17 @@ export default function App() {
             </div>
           )}
         </section>
+        )}
       </main>
 
       {/* 控制台 */}
       <footer className="border-t border-line bg-card px-5 py-2 flex items-center justify-between">
         <span className="text-xs text-muted">{T.dataNote}</span>
-        <Button variant="ghost" small onClick={() => setConsoleOpen(!consoleOpen)}>📋 {T.console}</Button>
+        {/* T01c: 外部页面不显示控制台 */}
+        {!extPage && <Button variant="ghost" small onClick={() => setConsoleOpen(!consoleOpen)}>📋 {T.console}</Button>}
       </footer>
-      {consoleOpen && (
+      {/* T01c: 外部页面不显示控制台面板 */}
+      {!extPage && consoleOpen && (
         <div className="fixed bottom-0 left-0 right-0 h-64 bg-card border-t-2 border-line flex flex-col z-90 animate-slide-in-bottom shadow-2xl">
           <div className="flex items-center justify-between px-4 py-2 border-b border-line">
             <div className="flex items-center gap-2">
