@@ -259,7 +259,9 @@ pub async fn confirm(
         //     它们不算 missing（否则正常分片单会被误判为"零上传"）。
         let mut session_files: Vec<String> = Vec::new();
         for sid in &m.sessions {
-            if let Ok(text) = std::fs::read_to_string(crate::chunked::session_dir_unchecked(sid).join("meta.json")) {
+            if let Ok(text) = std::fs::read_to_string(
+                crate::chunked::session_dir_unchecked(sid).join("meta.json"),
+            ) {
                 if let Ok(meta) = serde_json::from_str::<crate::chunked::Meta>(text.as_str()) {
                     session_files.push(meta.filename.clone());
                 }
