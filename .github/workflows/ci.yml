@@ -37,6 +37,13 @@ jobs:
       # T1.6: 结构守卫 -- 测试串行守卫必须由调用方具名持有，禁止 helper 吞锁
       - name: test isolation guard
         run: bash scripts/check-test-isolation.sh
+      # U12: 结构与契约守卫（前端 PIN 契约 / Tauri 数据目录 / 横幅顺序）
+      - name: frontend contract guard
+        run: bash scripts/check-frontend-contract.sh
+      - name: tauri path guard
+        run: bash scripts/check-tauri-paths.sh
+      - name: banner order guard
+        run: bash scripts/check-banner-order.sh
       - name: cargo test
         working-directory: server
         run: cargo test
