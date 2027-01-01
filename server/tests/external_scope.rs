@@ -9,23 +9,15 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::env_setup;
 use file_shell::build_external_router;
-use tempfile::TempDir;
 use tower::ServiceExt;
-
-// R3: env_setup provides guard + env + local router (sets SERVER_PIN global);
-// external tests still need build_external_router on top of that env.
-fn setup() -> (axum::Router, TempDir, String) {
-    let (_g, _local, runtime, pin) = env_setup();
-    let router = build_external_router(8765);
-    (router, runtime, pin)
-}
 
 // T0.2: /api/logs not on external router -> 404
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_no_logs() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -46,8 +38,10 @@ async fn external_no_logs() {
 
 // T0.2: /api/pin not on external router -> 404
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_no_pin() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -67,8 +61,10 @@ async fn external_no_pin() {
 
 // T0.2: /api/pin/set not on external router -> 404
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_no_pin_set() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -91,8 +87,10 @@ async fn external_no_pin_set() {
 
 // T0.2: /api/files not on external router -> 404
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_no_files() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -113,8 +111,10 @@ async fn external_no_files() {
 
 // T0.2: /api/upload/confirm not on external router -> 404
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_no_confirm() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -137,8 +137,10 @@ async fn external_no_confirm() {
 
 // T0.2: /api/clipboard not on external router -> 404
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_no_clipboard() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -159,8 +161,10 @@ async fn external_no_clipboard() {
 
 // T0.2: /api/info IS on external router -> 200
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_has_info() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -180,8 +184,10 @@ async fn external_has_info() {
 
 // T0.2: /api/upload/chunk IS on external router -> 400 (missing session, not 404)
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_has_upload_chunk() {
-    let (router, _rt, _pin) = setup();
+    let (_g, _local, _rt, _pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -203,8 +209,10 @@ async fn external_has_upload_chunk() {
 
 // C2: external router must NOT have /api/upload (R-4: no adding back routes)
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_rejects_plain_upload() {
-    let (router, _rt, pin) = setup();
+    let (_g, _local, _rt, pin) = common::env_setup();
+    let router = build_external_router(8765);
     let res = router
         .clone()
         .oneshot(
@@ -227,8 +235,10 @@ async fn external_rejects_plain_upload() {
 
 // C2: single-chunk flow routes exist on external (request -> chunk -> commit)
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn external_accepts_single_chunk_flow() {
-    let (router, _rt, pin) = setup();
+    let (_g, _local, _rt, pin) = common::env_setup();
+    let router = build_external_router(8765);
     // Step 1: request must be reachable (200)
     let manifest = serde_json::json!({
         "files": [{"name": "test.bin", "size": 1024, "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}]

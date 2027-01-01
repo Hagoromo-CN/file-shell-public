@@ -34,6 +34,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
+      # T1.6: 结构守卫 -- 测试串行守卫必须由调用方具名持有，禁止 helper 吞锁
+      - name: test isolation guard
+        run: bash scripts/check-test-isolation.sh
       - name: cargo test
         working-directory: server
         run: cargo test
