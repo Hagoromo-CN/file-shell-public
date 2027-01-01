@@ -23,14 +23,15 @@ fn find_free_port() -> u16 {
 /// 轮询等待端口真的能连上。
 /// spawn 只代表"任务提交了"，后端起监听有几毫秒~几秒的空档
 ///（要建目录、清残留会话），不等就绪就开窗用户会看到加载失败。
-fn wait_for_port(port: u16) {
+/// U9: 返回 false = 后端 30 秒内未就绪（调用方提示用户，窗口仍会打开）。
+fn wait_for_port(port: u16) -> bool {
     for _ in 0..120 {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    eprintln!("后端在 30 秒内没有就绪，放弃开窗");
+    false
 }
 
 /// 桌面端入口：main.rs 调它。
@@ -98,7 +99,10 @@ fn run_desktop() {
             tauri::async_runtime::spawn(async move {
                 file_shell::run(port).await;
             });
-            wait_for_port(port);
+            // U9: 后端未就绪时提示用户（窗口仍会打开）
+            if !wait_for_port(port) {
+                eprintln!("后端 30 秒内未就绪，窗口仍会打开但可能显示连接错误");
+            }
 
             let url = format!("http://127.0.0.1:{port}");
             println!("Desktop shell loading page: {url}");
@@ -134,7 +138,10 @@ fn run_android() {
             tauri::async_runtime::spawn(async move {
                 file_shell::run(port).await;
             });
-            wait_for_port(port);
+            // U9: 后端未就绪时提示用户（窗口仍会打开）
+            if !wait_for_port(port) {
+                eprintln!("后端 30 秒内未就绪，窗口仍会打开但可能显示连接错误");
+            }
 
             let url = format!("http://127.0.0.1:{port}");
             tauri::WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))

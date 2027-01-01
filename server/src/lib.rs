@@ -143,7 +143,7 @@ pub fn pick_port(start: u16) -> Option<u16> {
 
 // ---------------------------------------------------------------- 启动横幅
 
-pub fn print_banner(port: u16) {
+pub fn print_banner(port: u16, ext_enabled: bool) {
     let ips = netinfo::get_local_ips();
     let pin = load_or_create_pin();
     let ext_port = port.wrapping_add(1);
@@ -154,15 +154,20 @@ pub fn print_banner(port: u16) {
     println!("  存放目录 : {}", download_dir().display());
     println!("  服务器 PIN : {pin}  ← 对端设备访问时需要");
     println!();
-    if !ips.is_empty() {
-        println!("  在【另一台设备】打开下面任一地址（HTTP 明文，仅可信局域网）：");
-        for (i, ip) in ips.iter().enumerate() {
-            let mark = if i == 0 { " ← 优先试这个" } else { "" };
-            println!("    {}. http://{}:{}{}", i + 1, ip, ext_port, mark);
+    // U9: external address block only when ext port actually bound
+    if ext_enabled {
+        if !ips.is_empty() {
+            println!("  在【另一台设备】打开下面任一地址（HTTP 明文，仅可信局域网）：");
+            for (i, ip) in ips.iter().enumerate() {
+                let mark = if i == 0 { " ← 优先试这个" } else { "" };
+                println!("    {}. http://{}:{}{}", i + 1, ip, ext_port, mark);
+            }
+        } else {
+            println!("  ⚠ 没有检测到可用的局域网地址。");
+            println!("    请确认热点已开启、且本机已连上该热点。");
         }
     } else {
-        println!("  ⚠ 没有检测到可用的局域网地址。");
-        println!("    请确认热点已开启、且本机已连上该热点。");
+        println!("  External 未启用（端口被占用），仅本机可用");
     }
     println!();
     println!("  本机自测(HTTP)： http://127.0.0.1:{port}");
@@ -1004,7 +1009,6 @@ pub async fn api_hotspot() -> Json<serde_json::Value> {
 
 /// CLI 与 Tauri 壳共用的运行入口：打印横幅、起服务、阻塞到Ctrl+C。
 pub async fn run(port: u16) {
-    print_banner(port);
     let app = build_router(port);
 
     // C8: periodic sweep loop (every 5 min) -- stale sessions, pending, tokens, staging
@@ -1044,9 +1048,12 @@ pub async fn run(port: u16) {
             None
         }
     };
-    if ext_listener.is_some() {
-        println!("External 监听：{ext_addr}（发送侧接口）");
+    // U9: 横幅必须在端口绑定结果之后打印，否则 ext 端口被占时仍展示不可用 URL
+    match ext_listener.is_some() {
+        true => println!("External 监听：{ext_addr}（发送侧接口）"),
+        false => println!("External 端口 {ext_port} 被占用，仅本地模式"),
     }
+    print_banner(port, ext_listener.is_some());
 
     // 同时跑两个服务：HTTP localhost（ALL endpoints）+ External HTTP（发送侧 only）
     let http_app = app.clone();
