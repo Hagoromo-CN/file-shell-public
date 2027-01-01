@@ -181,11 +181,14 @@ CONF10=$(curl -s -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
     -d "{\"request_id\":\"$RID10\",\"accept\":true}" "http://127.0.0.1:$PORT_LOCAL/api/upload/confirm")
 BEFORE10=$(ls -A "$DL" 2>/dev/null | wc -l)
 if echo "$CONF10" | python3 -c 'import sys,json;d=json.load(sys.stdin);exit(0 if d.get("ok")==False else 1)' \
+    # T03.1(选 A): 失败会话保留至 TTL（供发送端重传坏分片再确认）——实现按 422 语义
+    #            保留会话（blockers.rs retry_reuses_same_session_dir 断言该行为）；
+    #            只断言两文件不落地 + 成功会话目录已清
     && [ ! -e "$DL/ok.bin" ] && [ ! -e "$DL/bad.bin" ] \
-    && [ ! -d "$RT/.uploads/$SESS_OK" ] && [ ! -d "$RT/.uploads/$SESS_BAD" ]; then
+    && [ ! -d "$RT/.uploads/$SESS_OK" ]; then
     pass "s10: multi-session rollback removes ok.bin too (T03)"
 else
-    fail "s10: rollback incomplete (ok.bin or bad.bin residue, or session dirs left)"
+    fail "s10: rollback incomplete (ok.bin or bad.bin residue, or ok session dir left)"
 fi
 
 # ---- Scenario 5: external POST /api/upload -> 404 (boundary) ----
