@@ -48,75 +48,61 @@ pub fn run() {
     run_android();
 }
 
-/// 桌面端：数据目录按 debug/release 分支，WebView2 目录重定向。
-/// （整个函数按平台 cfg —— Android target 上不编译它）
+/// (the whole function is platform cfg -- not compiled on Android targets)
 #[cfg(not(target_os = "android"))]
 fn run_desktop() {
-    let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-
-    // 数据目录策略：
-    //   debug 构建（开发）→ 项目内 downloads / .app-data（源码树，方便）
-    //   release 构建（安装包）→ 用户数据目录 %APPDATA%\FileShell
-    //     （安装目录只读，不能往里写用户数据；也实现"卸载不丢数据"）
-    let (downloads_dir, app_data_dir) = if cfg!(debug_assertions) && cfg!(target_os = "windows") {
-        (project_root.join("downloads"), project_root.join(".app-data"))
-    } else {
-        // 命名空间到 FileShell 子目录，避免和别的应用的 Roaming 数据混在一起
-        let base = std::env::var("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| project_root.join(".app-data"));
-        (
-            base.join("FileShell").join("downloads"),
-            base.join("FileShell").join("appdata"),
-        )
-    };
-
-    // WebView2 用户数据目录重定向到项目/用户目录（C 盘零残留规则，
-    // release 下是 %LOCALAPPDATA%\FileShell\webview）
-    #[cfg(target_os = "windows")]
-    {
-        let webview_dir = if cfg!(debug_assertions) {
-            app_data_dir.join("webview")
-        } else {
-            std::env::var("LOCALAPPDATA")
-                .map(|p| PathBuf::from(p).join("FileShell").join("webview"))
-                .unwrap_or_else(|_| app_data_dir.join("webview"))
-        };
-        let _ = std::fs::create_dir_all(&webview_dir);
-        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", webview_dir.to_str().unwrap());
-    }
-
-    // 收到的文件目录（后端读 FILE_SHELL_DIR）
-    #[cfg(not(target_os = "android"))]
-    std::env::set_var("FILE_SHELL_DIR", &downloads_dir);
-
-    // C10: runtime dir (PIN/logs/uploads/clipboard) -- must NOT be CARGO_MANIFEST_DIR
-    // (compile-time path; read-only when installed to Program Files)
-    #[cfg(not(target_os = "android"))]
-    std::env::set_var("FILE_SHELL_RUNTIME_DIR", &app_data_dir);
-
-    println!("[File Shell] runtime dir: {}", app_data_dir.display());
-    println!("[File Shell] downloads dir: {}", downloads_dir.display());
-
-    let port = find_free_port();
-
-    // 后端跑在独立 tokio 任务（axum::serve 会阻塞主线程）
-    tauri::async_runtime::spawn(async move {
-        file_shell::run(port).await;
-    });
-    wait_for_port(port);
-
-    // WebView 用 HTTP（127.0.0.1 回环，无安全风险；外部设备用 HTTPS/TLS）
-    let url = format!("http://127.0.0.1:{port}");
-    println!("桌面壳加载页面：{url}");
-
     tauri::Builder::default()
         .setup(move |app| {
+            // U5: single source of the data directory (no longer a compile-time path in release)
+            // Windows 保留旧 roaming 目录迁移兼容；其它平台一律 app_data_dir()
+            #[cfg(target_os = "windows")]
+            let base = match std::env::var("APPDATA") {
+                Ok(appdata) => {
+                    let appdata_path = PathBuf::from(&appdata);
+                    let legacy = appdata_path.join("FileShell");
+                    if legacy.exists() {
+                        legacy
+                    } else {
+                        app.path().app_data_dir()
+                            .unwrap_or_else(|_| appdata_path.join("FileShell"))
+                    }
+                }
+                Err(_) => app
+                    .path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| PathBuf::from(".")),
+            };
+            #[cfg(not(target_os = "windows"))]
+            let base = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let downloads_dir = base.join("downloads");
+            let app_data_dir = base.join("appdata");
+            let _ = std::fs::create_dir_all(&downloads_dir);
+            let _ = std::fs::create_dir_all(&app_data_dir);
+
+            #[cfg(target_os = "windows")]
+            {
+                let webview_dir = app_data_dir.join("webview");
+                let _ = std::fs::create_dir_all(&webview_dir);
+                std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", webview_dir.to_str().unwrap());
+            }
+
+            std::env::set_var("FILE_SHELL_DIR", &downloads_dir);
+            std::env::set_var("FILE_SHELL_RUNTIME_DIR", &app_data_dir);
+            println!("[File Shell] runtime dir: {}", app_data_dir.display());
+            println!("[File Shell] downloads dir: {}", downloads_dir.display());
+
+            let port = find_free_port();
+            tauri::async_runtime::spawn(async move {
+                file_shell::run(port).await;
+            });
+            wait_for_port(port);
+
+            let url = format!("http://127.0.0.1:{port}");
+            println!("Desktop shell loading page: {url}");
+
             tauri::WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
                 .title("File Shell")
                 .inner_size(900.0, 860.0)
