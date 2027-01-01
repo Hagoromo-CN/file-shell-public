@@ -75,10 +75,16 @@ jobs:
         run: bash tools/e2e.sh --bin server/target/debug/file-shell
 
       # Non-blocking security audits
+      # U15: cargo-audit 不在 dtolnay 工具链里，必须显式安装，否则该 step 永远
+      #      "no such command: audit" 并被 continue-on-error 吞掉（审计实际为零）
+      - name: install cargo-audit
+        run: cargo install cargo-audit --locked
       - name: cargo audit
         working-directory: server
         continue-on-error: true
-        run: cargo audit
+        run: |
+          cargo audit --version
+          cargo audit
 
       - name: npm audit
         working-directory: app/web
