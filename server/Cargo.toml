@@ -37,7 +37,7 @@ include_dir = "0.7"
 # 时区感知时间戳（chrono Local）
 chrono = "0.4"
 # CSPRNG（下载 token 生成，替换 rand_below）
-getrandom = "0.2"
+getrandom = "0.4"
 
 [profile.release]
 # 保留调试符号，出问题时 cargo run --release 也能打栈
