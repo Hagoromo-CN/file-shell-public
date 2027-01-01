@@ -48,6 +48,11 @@ jobs:
         working-directory: server
         run: cargo test
 
+      # T14: 服务端锁自洽门禁（防锁文件重演 F7）
+      - name: lock consistency (server)
+        working-directory: server
+        run: cargo build --locked
+
       # U16: ledger drift + version consistency (five places incl. lock)
       - name: ledger check
         run: bash scripts/gen-ledger.sh --check
@@ -131,6 +136,10 @@ jobs:
       - name: npm install tauri CLI
         working-directory: app/src-tauri
         run: npm install
+      # T14: tauri 锁自洽门禁（防锁文件重演 F7；build 前拦截，runner git status 不再被重写）
+      - name: lock consistency (tauri)
+        working-directory: app/src-tauri
+        run: cargo metadata --locked --format-version 1 > /dev/null
       - name: tauri build
         working-directory: app/src-tauri
         run: npm run tauri build
