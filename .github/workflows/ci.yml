@@ -94,14 +94,15 @@ jobs:
         run: |
           npm ci
           npm run build
-      # R7.1: ubuntu system deps for Tauri
+      # R7: ubuntu deps for Tauri -- webkit2gtk-4.1-dev pulls gtk-3 deps itself;
+      # libappindicator3-dev and libayatana-appindicator3-dev CONFLICT with each other
+      # (both were listed in the original card) -- drop both; system tray not needed to build
       - name: install ubuntu deps
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
-            patchelf build-essential curl wget file libssl-dev libgtk-3-dev \
-            libayatana-appindicator3-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev \
+            patchelf build-essential curl wget file
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
