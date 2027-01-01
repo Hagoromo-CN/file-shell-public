@@ -58,28 +58,58 @@ test('外部页角色页只有"接收端"，不暴露服务器端与本机 PIN',
 })
 
 test('外部页 12MB 文件走真分片（多段 chunk，非单发）', async ({ page }) => {
-  const { child, pin, external } = await boot()
+  const { child, pin, external, rt, port } = await boot()
   const chunkCalls = []
   const singleCalls = []
   page.on('request', r => {
     const u = r.url()
     if (u.includes('/api/upload/chunk')) chunkCalls.push(u)
-    if (u.includes('/api/upload?') || u.includes('/api/upload"')) singleCalls.push(u)
+    if (new URL(u).pathname === '/api/upload') singleCalls.push(u)   // W6: 按 pathname 精确匹配，旧写法恒不命中
   })
   try {
     await page.goto(external)
     await page.getByTestId('role-receiver').click()
     await page.getByTestId('pin-input').fill(pin)
     await page.getByTestId('pin-submit').click()
-    await page.setInputFiles('input[type="file"]', {
-      name: 'big.bin', mimeType: 'application/octet-stream',
-      buffer: Buffer.alloc(12 * 1024 * 1024, 7),
+    // W6: 只数请求次数不够，必须校验真的落地 —— 外部页是发送侧，接收端（local 端口）确认后才落地
+    //     request_id 从 /api/upload/request 响应捕获（监听先挂，发送后取）
+    const rid = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('request_id timeout')), 20000)
+      const onResp = async res => {
+        if (res.url().includes('/api/upload/request')) {
+          try { resolve((await res.json()).request_id) } catch { reject(new Error('bad json')) }
+          clearTimeout(timer)
+          page.off('response', onResp)
+        }
+      }
+      page.on('response', onResp)
+      // 触发发送：选文件 + 点发送（监听已挂，request 响应到达即 resolve）
+      page.setInputFiles('input[type="file"]', {
+        name: 'big.bin', mimeType: 'application/octet-stream',
+        buffer: Buffer.alloc(12 * 1024 * 1024, 7),
+      }).then(() => page.getByTestId('send-btn').click())
     })
-    await page.getByTestId('send-btn').click()
     await page.waitForTimeout(8000)
     // 12MB > 2MB 阈值 → 必须真分片（多段 chunk）；不得单发
     expect(chunkCalls.length, '12MB 必须走真分片（多段 chunk）').toBeGreaterThanOrEqual(2)
     expect(singleCalls, '不得走单发 /api/upload').toHaveLength(0)
+    const confirm = await (async () => {
+      // 上传可能仍在进行 —— 轮询确认直到成功或超时
+      for (let i = 0; i < 30; i++) {
+        const r = await fetch(`http://127.0.0.1:${port}/api/upload/confirm`, {
+          method: 'POST',
+          headers: { 'x-pin': pin, 'content-type': 'application/json' },
+          body: JSON.stringify({ request_id: rid, accept: true }),
+        }).catch(() => null)
+        if (r && r.ok) return r
+        await new Promise(r2 => setTimeout(r2, 1000))
+      }
+      return null
+    })()
+    expect(confirm && confirm.ok, '接收确认必须成功').toBe(true)
+    const landed = path.join(rt, 'downloads', 'big.bin')
+    await expect.poll(() => fs.existsSync(landed) ? fs.statSync(landed).size : 0, { timeout: 30000 })
+      .toBe(12 * 1024 * 1024)
   } finally { child.kill('SIGTERM') }
 })
 
