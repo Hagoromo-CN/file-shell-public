@@ -872,26 +872,36 @@ async fn pin_gate_middleware(
     }
 }
 
-/// 返回当前 PIN（UI 显示用）。N1: three-state Origin check.
-/// - Has Origin: must be in whitelist, else 403
-/// - No Origin: allow (same-origin page or non-browser client)
-/// - Sec-Fetch-Site: if present and "cross-site", always 403
-pub async fn api_pin(headers: axum::http::HeaderMap) -> axum::response::Response {
-    let origin = headers.get("origin").cloned();
-    let shell = headers.get("x-fs-shell").and_then(|v| v.to_str().ok()) == Some("1");
+/// T00/T07: 只认回环来源 —— 主机名必须是 127.0.0.1 / localhost / [::1]，端口不限
+/// （Tauri 用随机端口，写死 8765 会把桌面端自身挡在外面）。
+fn is_loopback_origin(o: &str) -> bool {
+    let rest = match o.strip_prefix("http://") {
+        Some(r) => r,
+        None => return false,
+    };
+    let host = rest.split('/').next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
 
-    // N1: three-state Origin check
-    // Has Origin: must be in whitelist; No Origin: allow (same-origin or non-browser)
+/// 返回当前 PIN（UI 显示用）。T00: 只允许回环对端读取 ——
+/// 旧逻辑"无 Origin 即放行"等于把 PIN 明文暴露给局域网任意客户端（curl 就能读走）。
+pub async fn api_pin(
+    connect: Option<axum::extract::Extension<axum::extract::ConnectInfo<SocketAddr>>>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    let ip = ip_of(connect.map(|axum::extract::Extension(ci)| ci));
+    // T00: 取不到 ConnectInfo（单测/oneshot）时按 loopback 处理，与 ip_of 的既有约定一致
+    if ip != "loopback" && ip != "127.0.0.1" && ip != "::1" {
+        return api_error(axum::http::StatusCode::FORBIDDEN, "PIN 仅限本机读取");
+    }
+    let origin = headers.get("origin").cloned();
+
+    // T00: 删除 x-fs-shell 豁免 —— 该头前端从不发送，任何人自加即可绕过白名单。
     let allowed = match origin {
         Some(o) => {
             let o_str = o.to_str().unwrap_or("");
-            matches!(
-                o_str,
-                "http://127.0.0.1:8765"
-                    | "http://localhost:8765"
-                    | "http://127.0.0.1"
-                    | "http://localhost"
-            )
+            is_loopback_origin(o_str)
         }
         None => true,
     };
@@ -903,7 +913,7 @@ pub async fn api_pin(headers: axum::http::HeaderMap) -> axum::response::Response
         }
     }
 
-    if !allowed && !shell {
+    if !allowed {
         return api_error(axum::http::StatusCode::FORBIDDEN, "PIN 仅限同源访问");
     }
     let body = serde_json::json!({ "pin": load_or_create_pin() });
