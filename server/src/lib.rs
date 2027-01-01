@@ -653,10 +653,12 @@ fn rand_below(n: u64) -> u64 {
 // ---- T1.4: PIN rate limiting (per-IP) ----
 use std::collections::HashMap;
 use std::net::SocketAddr;
-static PIN_FAILS: OnceLock<Mutex<HashMap<String, (u32, u64)>>> = OnceLock::new();
-// key = IP string, value = (fail_count, lock_until_ts)
+// U17: 条目 = (fail_count, lock_until_ts, last_fail_ts)
+type PinFailEntry = (u32, u64, u64);
+static PIN_FAILS: OnceLock<Mutex<HashMap<String, PinFailEntry>>> = OnceLock::new();
+// key = IP string, value = (fail_count, lock_until_ts, last_fail_ts)
 
-fn pin_fails() -> &'static Mutex<HashMap<String, (u32, u64)>> {
+fn pin_fails() -> &'static Mutex<HashMap<String, PinFailEntry>> {
     PIN_FAILS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -665,6 +667,8 @@ static PIN_GLOBAL: Mutex<(u32, u64)> = Mutex::new((0, 0)); // (count, window_sta
 const PIN_GLOBAL_MAX: u32 = 20;
 const PIN_GLOBAL_WINDOW_SECS: u64 = 60;
 const PIN_GLOBAL_LOCK_SECS: u64 = 30;
+/// U17: 1..4 次的"部分失败"条目回收 TTL（不得小于全局窗口 60s）
+const PIN_FAIL_TTL_SECS: u64 = 300;
 
 /// U2: 卡内形态为 now_secs() -> u64；本文件已有 now_secs() -> f64（clipboard/confirm 在用），
 /// 故改名 now_secs_u64，语义与卡的助手完全一致（返回 Unix 秒）。
@@ -709,12 +713,23 @@ pub fn reset_pin_limits() {
     *PIN_GLOBAL.lock().unwrap() = (0, 0);
 }
 
-/// U2: sweep 用 —— 清理已过期的 per-IP 条目，防伪造 IP 造成 map 无界增长
-fn purge_pin_fails() {
-    let now = now_secs_u64();
+/// U17: 回收"已解锁 且 超过 TTL 没再失败"的条目；返回回收条数
+pub fn purge_pin_fails_at(now: u64) -> usize {
     let mut fails = pin_fails().lock().unwrap();
-    // 只保留"仍在锁定窗口内"或"仍有失败计数"的条目
-    fails.retain(|_, (count, lock_until)| *count > 0 || now < *lock_until);
+    let before = fails.len();
+    fails.retain(|_, (count, lock_until, last)| {
+        *count > 0 && now.saturating_sub(*last) < PIN_FAIL_TTL_SECS || now < *lock_until
+    });
+    before - fails.len()
+}
+
+/// U17: 可观测接缝（与 U7.1 的 writer_spawn_count 同性质，仅供自检/测试）
+pub fn pin_fail_entry_count() -> usize {
+    pin_fails().lock().unwrap().len()
+}
+
+fn purge_pin_fails() {
+    let _ = purge_pin_fails_at(now_secs_u64());
 }
 
 /// U3: /download 复用同一套限速（全局或 per-IP 任一锁定即拒）
@@ -742,7 +757,7 @@ fn pin_check_locked(ip: &str) -> bool {
     let fails = pin_fails().lock().unwrap();
     fails
         .get(ip)
-        .map(|(_, until)| *until > now)
+        .map(|(_, until, _)| *until > now)
         .unwrap_or(false)
 }
 
@@ -753,8 +768,9 @@ fn pin_record_failure_ip(ip: &str) {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut fails = pin_fails().lock().unwrap();
-    let entry = fails.entry(ip.to_string()).or_insert((0, 0));
+    let entry = fails.entry(ip.to_string()).or_insert((0, 0, 0));
     entry.0 += 1;
+    entry.2 = now; // U17: 最后失败时刻（供 TTL 回收）
     if entry.0 >= 5 {
         entry.1 = now + 60;
         entry.0 = 0; // reset count after lock
