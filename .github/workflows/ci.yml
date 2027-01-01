@@ -48,6 +48,10 @@ jobs:
         working-directory: server
         run: cargo test
 
+      # U16: ledger drift + version consistency (five places incl. lock)
+      - name: ledger check
+        run: bash scripts/gen-ledger.sh --check
+
       # C15: clippy blocking (verified locally: 0 errors, 0 warnings)
       - name: cargo clippy
         working-directory: server

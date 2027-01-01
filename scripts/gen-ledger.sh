@@ -29,6 +29,11 @@ HEADER='# Expected Failures -- GENERATED ARTIFACT, DO NOT EDIT BY HAND
 #   ./scripts/gen-ledger.sh > tests/expected_failures.txt'
 
 if [ "$CHECK" = "1" ]; then
+  # U16: 版本一致性 —— server 版本必须出现在前端两处（五处 + lock 两行同值）
+  v=$(grep -m1 '^version' server/Cargo.toml | cut -d'"' -f2)
+  grep -q "\"version\": \"$v\"" app/web/package.json || { echo "version drift: app/web/package.json"; exit 1; }
+  grep -q "\"version\": \"$v\"" app/web/package-lock.json || { echo "version drift: app/web/package-lock.json"; exit 1; }
+
   ACTUAL=$(printf '%s\n' "$IGNORED" | grep -v '^$' || true)
   EXPECTED=$(grep -v '^#' tests/expected_failures.txt | grep -v '^$' || true)
   if [ "$ACTUAL" != "$EXPECTED" ]; then
