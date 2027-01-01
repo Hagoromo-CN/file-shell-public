@@ -45,6 +45,32 @@ test('external 页面：extPage 生效、零 /api/files 请求、无网络错误
   } finally { child.kill('SIGTERM') }
 })
 
+test('外部页 12MB 文件走真分片（多段 chunk，非单发）', async ({ page }) => {
+  const { child, pin, external } = await boot()
+  const chunkCalls = []
+  const singleCalls = []
+  page.on('request', r => {
+    const u = r.url()
+    if (u.includes('/api/upload/chunk')) chunkCalls.push(u)
+    if (u.includes('/api/upload?') || u.includes('/api/upload"')) singleCalls.push(u)
+  })
+  try {
+    await page.goto(external)
+    await page.getByTestId('role-receiver').click()
+    await page.getByTestId('pin-input').fill(pin)
+    await page.getByTestId('pin-submit').click()
+    await page.setInputFiles('input[type="file"]', {
+      name: 'big.bin', mimeType: 'application/octet-stream',
+      buffer: Buffer.alloc(12 * 1024 * 1024, 7),
+    })
+    await page.getByTestId('send-btn').click()
+    await page.waitForTimeout(8000)
+    // 12MB > 2MB 阈值 → 必须真分片（多段 chunk）；不得单发
+    expect(chunkCalls.length, '12MB 必须走真分片（多段 chunk）').toBeGreaterThanOrEqual(2)
+    expect(singleCalls, '不得走单发 /api/upload').toHaveLength(0)
+  } finally { child.kill('SIGTERM') }
+})
+
 test('外部页输错 PIN 必须留在 PIN 页并显示错误，不得白屏', async ({ page }) => {
   const { child, pin, external } = await boot()
   const wrong = pin === '000000' ? '111111' : '000000'
