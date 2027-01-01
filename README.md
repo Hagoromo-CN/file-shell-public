@@ -155,9 +155,8 @@ cargo build            # debug 构建
 cargo test             # 单元测试（文件名安全等）
 cargo build --release  # 发布构建（2.4MB，单一二进制）
 
-# 本地 pre-push 门禁（一次性启用：git config core.hooksPath .githooks）
-# 之后每次 push 前自动跑：脚本语法 + 前端契约 + 测试隔离守卫
-git config core.hooksPath .githooks
+# 本地 pre-push 门禁（一键启用，幂等；之后每次 push 前自动跑：脚本语法 + 前端契约 + 测试隔离守卫）
+bash scripts/install-hooks.sh
 
 # Tauri 桌面壳（单进程：后端 + 窗口）
 cd app/src-tauri && cargo run

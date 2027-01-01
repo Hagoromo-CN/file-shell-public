@@ -35,6 +35,9 @@ fi
 
 echo "REF: $REF （commit $(git rev-parse --short "$REF^{commit}")）"
 
+# W7: pre-push 未启用提示（非致命）
+git config --get core.hooksPath >/dev/null 2>&1 || echo "WARN: pre-push 未启用（bash scripts/install-hooks.sh）"
+
 echo "== 1. 本地门禁 =="
 bash scripts/check-syntax.sh
 bash scripts/check-frontend-contract.sh
