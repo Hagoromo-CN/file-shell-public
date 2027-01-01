@@ -100,6 +100,23 @@ jobs:
         continue-on-error: true
         run: npm audit --audit-level=high
 
+  # T05: 浏览器级 e2e（Playwright）—— 未装 playwright 必须硬失败，禁止静默跳过
+  e2e-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - run: npm ci
+      - run: cd app/web && npm ci && npm run build
+      - run: cd server && cargo build
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test || exit 1
+
   # R7: three-platform packaging (artifacts only; release triggered manually)
   package:
     runs-on: ${{ matrix.os }}

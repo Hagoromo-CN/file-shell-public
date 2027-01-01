@@ -12,6 +12,7 @@
     "android:build": "cd app/src-tauri && npx tauri android build"
   },
   "devDependencies": {
+    "@playwright/test": "^1.49.0",
     "concurrently": "^9.1.0"
   }
 }
