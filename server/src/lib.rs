@@ -187,17 +187,22 @@ static DOWNLOAD_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new
 
 // T1.1: allow_root -- first-run records parent of download_dir as the only writable root.
 // api_dir_set only accepts paths under allow_root.
-static ALLOW_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static ALLOW_ROOT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
 
 /// T1.1: get or init allow_root (parent of current download_dir).
 fn allow_root() -> PathBuf {
-    if let Some(root) = ALLOW_ROOT.get() {
-        return root.clone();
+    if let Some(root) = ALLOW_ROOT.read().unwrap().clone() {
+        return root;
     }
     let dl = download_dir();
     let root = dl.parent().unwrap_or(&dl).to_path_buf();
-    let _ = ALLOW_ROOT.set(root.clone());
+    *ALLOW_ROOT.write().unwrap() = Some(root.clone());
     root
+}
+
+/// U1.0: 测试接缝 —— allow_root 一旦冻结就无法重置，会让后续用例全部看到 403。
+pub fn reset_allow_root() {
+    *ALLOW_ROOT.write().unwrap() = None;
 }
 
 /// 当前下载目录（每次调用读全局，切换后立即对新文件生效）。
@@ -296,7 +301,14 @@ pub async fn api_dir_list(
     let path = PathBuf::from(&path_str);
     let root = allow_root();
 
-    // T3.1: must be under allow_root
+    // U1: 与 api_dir_set 同口径 —— 任何 ParentDir 组件一律拒绝
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(api_error(StatusCode::FORBIDDEN, "不允许路径穿越"));
+    }
+    // U1: 白名单（保留原判断，不得删除）
     if !path.starts_with(&root) {
         return Err(api_error(StatusCode::FORBIDDEN, "目录不在允许范围内"));
     }
@@ -312,9 +324,14 @@ pub async fn api_dir_list(
         }
     }
     dirs.sort();
+    let parent = path
+        .parent()
+        .filter(|p| p.starts_with(&root))
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
     Ok(Json(serde_json::json!({
         "path": path_str,
-        "parent": path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+        "parent": parent,
         "dirs": dirs,
         "root": root.to_string_lossy().to_string(),
     })))

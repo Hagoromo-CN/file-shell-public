@@ -28,6 +28,7 @@ pub fn env_setup() -> (MutexGuard<'static, ()>, Router, TempDir, String) {
     let runtime = TempDir::new().unwrap();
     std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
     std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
+    file_shell::reset_allow_root();
     let router = build_router(0);
     let pin = file_shell::load_or_create_pin();
     (_g, router, runtime, pin)
