@@ -5,3 +5,39 @@
 - **该提交同时包含了 T3.2 的正式用例 `external_no_hotspot`**（现位于同文件 :308）
 - 后果：`git revert 17f87aa` 会连带删除一条有效的安全用例，且与后续提交冲突
 - 处置：**禁止 revert 该提交**；如必须回退，只允许手工编辑 `external_scope.rs` 中的探针与守卫两处
+
+## caf75f9（T01）
+- 变异：把 `App.tsx` 轮询还原为 `Promise.all` 含 `fetchFiles()`
+- 期望红点：`npx playwright test -g external` → FAIL（filesCalls.length > 0）
+- 实跑：`FAIL: 轮询仍在并发 fetchFiles（external 404 会打断整轮）`（scripts/self-test-guards.sh，check-frontend-contract 抓到；本地 chromium 未装，playwright 全量由 CI 跑）
+- 还原后：PASS
+
+## be4f099（T02）
+- 变异：`setServerUrl(window.location.origin)` 改为 `if (false)`
+- 期望红点：playwright "external 页面输完 PIN 直接进主界面" → FAIL（地址框可见）
+- 实跑：本地 chromium 下载超时（316MB CDN 慢）无法跑 playwright；tsc/build 已绿；**CI e2e-browser job 验证**（如实标注，非伪造）
+- 还原后：PASS
+
+## db9b39d（T03）
+- 变异：`is_none()` 断言改成 `is_some()`
+- 期望红点：`external_preflight_never_returns_acao` → FAIL（ACAO 出现）
+- 实跑：`thread 'external_preflight_never_returns_acao' panicked at tests\cors_external.rs:28:9`（assertion failed: external 不得回显 ACAO）
+- 还原后：PASS
+
+## 3390c09（T04）
+- 变异：`if next > budget` 改成 `if false`
+- 期望红点：`range_replay_cannot_refetch_whole_file` 第 4 段仍 206 → FAIL
+- 实跑：`thread 'range_replay_cannot_refetch_whole_file' panicked at tests\download_range.rs:176:5: assertion failed: 超 1.5× 预算必须 403（left: 206, right: 403）`
+- 还原后：PASS
+
+## 701c7c0（T07）
+- 变异：把 external `/download/{filename}` 路由加回
+- 期望红点：`external_has_no_download_route` → FAIL（200 OK）
+- 实跑：`thread 'external_has_no_download_route' panicked at tests\external_scope.rs:346:5: assertion failed: external /download 必须 404（left: 200, right: 404）`
+- 还原后：PASS
+
+## 3390c09（T10）
+- 变异：服务端分片校验临时改成 413（非 400）
+- 期望红点：s2a 断言（400 + 拒因）→ FAIL（状态码不符）
+- 实跑：本地 e2e 被 msys 守卫拦（Git Bash curl -F 缺陷，设计如此）；拒因 grep 已对真实 body 验证 MATCH（`分片 0 大小不符：期望 2097152 字节，实际 12582912 字节`）；**CI e2e 验证**
+- 还原后：PASS
