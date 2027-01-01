@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# .githooks/pre-push -- git pre-push hook：跑 scripts/pre-push-check.sh
+# 启用：git config core.hooksPath .githooks（一次性，团队共享）
+exec bash "$(dirname "$0")/../scripts/pre-push-check.sh"
