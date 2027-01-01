@@ -335,15 +335,9 @@ pub async fn download(
     headers_req: HeaderMap,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    // U3: 与 /api/* 共用同一套限速（/download 由浏览器直接打开，无法带 x-pin，
-    //     所以不能挂 pin_gate 中间件，只能在此自检）
+    // U3.1: 与 /api/* 共用同一套限速，但顺序必须是"先鉴权、后限速" ——
+    //       锁定只作用于失败请求，否则一次攻击就能把整台机器锁死。
     let ip = crate::ip_of(connect.map(|axum::extract::Extension(ci)| ci));
-    if crate::pin_locked_for(&ip) {
-        return api_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "PIN 尝试次数过多，请 60 秒后再试",
-        );
-    }
     // T2.2: manual auth -- accept PIN (x-pin header), download token (x-download-token header), or ?dt=<token> query
     let pin = crate::SERVER_PIN
         .lock()
@@ -370,7 +364,17 @@ pub async fn download(
     let token_ok = !pin_ok
         && matches!(crate::peek_download_token(effective_token), Some(bound) if bound == filename);
     if !pin_ok && !token_ok {
-        crate::pin_record_failure_for(&ip);
+        if crate::pin_locked_for(&ip) {
+            return api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "PIN 尝试次数过多，请 60 秒后再试",
+            );
+        }
+        // U3.1: 只有"猜 PIN"才计数。token 是 128 bit 随机值，猜不中；
+        //        把"过期/作废 token"也算失败，会让用户刷新旧链接 5 次就锁死自己。
+        if !provided_pin.is_empty() {
+            crate::pin_record_failure_for(&ip);
+        }
         return api_error(StatusCode::FORBIDDEN, "PIN 或下载 token 校验失败");
     }
     if pin_ok {
