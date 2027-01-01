@@ -166,6 +166,11 @@ export default function App() {
 
   // ---- 轮询（C13: merged single heartbeat; C11: failure counting）----
   useEffect(() => {
+    if (role === 'role') {
+      // U7: 角色选择屏也需要 info（external 门禁依赖 info.mode）——做一次预取，不启轮询
+      fetchInfo().then(setInfo).catch(() => {})
+      return
+    }
     if (role !== 'server' && role !== 'receiver') return
     const timers: ReturnType<typeof setInterval>[] = []
     let consecutiveFailures = 0
@@ -178,8 +183,9 @@ export default function App() {
         const external = info.mode === 'external'
         setExtPage(external)
         const filesData = external ? { count: 0, files: [] as FileItem[] } : await fetchFiles()
-        const pendingData = await fetchPending()
-        const clip = await fetchClipboard()
+        // A6: external 页面没有 /api/upload/requests 与 /api/clipboard —— 跳过（否则每秒 2 个 404 噪音）
+        const pendingData = external ? { requests: [] as PendingRequest[] } : await fetchPending()
+        const clip = external ? { text: '', mtime: 0 } : await fetchClipboard()
         setFiles(filesData.files)
         const filtered = pendingData.requests.filter(r => !selfRequestIds.current.has(r.id))
         setPending(filtered.length ? filtered[filtered.length - 1] : null)
@@ -236,21 +242,6 @@ export default function App() {
     }
   }
 
-  // 接收端连接服务器
-  const connectServer = async (url: string) => {
-    setServerUrl(url)
-    setBaseUrl(url)
-    try {
-      const info = await fetchInfo()
-      setInfo(info)
-      setServerConnected(true)
-      showToast('已连接到服务器', 'ok')
-    } catch {
-      setServerConnected(false)
-      showToast('无法连接服务器，请检查地址', 'err')
-    }
-  }
-
   // ---- PIN 提交 ----
   const submitPin = async () => {
     if (!/^\d{6}$/.test(pinInput)) { setPinError('PIN 是 6 位数字'); return }
@@ -268,7 +259,11 @@ export default function App() {
       // T02: 本页由 external 服务器提供（同源）时，地址就是 location.origin，不再让用户手抄
       //     兜底：轮询的 info 可能还没到（首屏 1s 内），先补一次 fetchInfo
       const i = info ?? (await fetchInfo())
-      if (i.mode === 'external') setServerUrl(window.location.origin)
+      if (i.mode === 'external') {
+        setServerUrl(window.location.origin)
+        // A5: isExternalMode() 与 info.mode 同源（单一真源），外部页发送路径不再依赖 404 兜底
+        setBaseUrl(window.location.origin)
+      }
     } catch { setPinError('网络错误') }
   }
 
@@ -539,13 +534,14 @@ export default function App() {
   }, [role])
 
   // ---- 渲染 ----
-  if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={displayPin} T={T} />
+  if (role === 'role') return <RoleOverlay onServer={selectServer} onReceiver={selectReceiver} pin={displayPin} T={T} external={info?.mode === 'external'} />
   if (role === 'receiver' && !sessionStorage.getItem('fs_pin')) return <PinOverlay pin={pinInput} setPin={setPinInput} error={pinError} onSubmit={submitPin} onBack={() => setRole('role')} T={T} />
   // T03-A: 跨源接收已被浏览器预检挡住（cors_external 无 ACAO），本机只做发送。
   // 接收请在手机浏览器直接打开下面这个地址，同源访问即可。
   if (role === 'receiver' && !serverUrl) {
     if (info?.mode === 'external') return null            // 同源外部页：由 T02 设好地址，不渲染任何输入
-    return <BrowserOnlyNotice url={`http://${info?.ips?.[0] ?? '<本机IP>'}:${(info?.port ?? 8765) + 1}`} T={T} />
+    // U7: 地址优先取 info.urls[0]（external 页面 urls 为空则回退 ips[0]；语义=发给本机的地址）
+    return <BrowserOnlyNotice url={info?.urls?.[0] ?? `http://${info?.ips?.[0] ?? '<本机IP>'}:${(info?.port ?? 8765) + 1}`} hint={T.browserOnlyHint} T={T} />
   }
 
   return (
@@ -898,14 +894,16 @@ export default function App() {
 }
 
 // ---- 角色选择弹层 ----
-function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; onReceiver: () => void; pin: string; T: typeof t.zh | typeof t.en }) {
+function RoleOverlay({ onServer, onReceiver, pin, T, external }: { onServer: () => void; onReceiver: () => void; pin: string; T: typeof t.zh | typeof t.en; external?: boolean }) {
   return (
     <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
       <div className="card p-8 w-96 max-w-[90vw] animate-slide-up">
         <h2 className="text-xl font-bold mb-2">📁 File Shell</h2>
         <p className="text-sm text-muted mb-6">{T.selectRole}</p>
         <div className="space-y-3">
-          <button onClick={onServer} className="w-full bg-accent text-bg rounded-xl px-4 py-4 text-left hover:bg-accent-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
+          {/* U7: external 页面只做发送 —— 不暴露"服务器端"入口，也不显示本机 PIN */}
+          {!external && (
+          <button data-testid="role-server" onClick={onServer} className="w-full bg-accent text-bg rounded-xl px-4 py-4 text-left hover:bg-accent-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
             <div className="flex items-center gap-3">
               <span className="text-2xl">🖥️</span>
               <div>
@@ -914,7 +912,8 @@ function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; o
               </div>
             </div>
           </button>
-          <button onClick={onReceiver} data-testid="role-receiver" className="w-full border border-line text-text rounded-xl px-4 py-4 text-left hover:bg-card-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
+          )}
+          <button data-testid="role-receiver" onClick={onReceiver} className="w-full border border-line text-text rounded-xl px-4 py-4 text-left hover:bg-card-2 transition-all hover:scale-[1.02] active:scale-[0.97]">
             <div className="flex items-center gap-3">
               <span className="text-2xl">📱</span>
               <div>
@@ -924,7 +923,7 @@ function RoleOverlay({ onServer, onReceiver, pin, T }: { onServer: () => void; o
             </div>
           </button>
         </div>
-        <p className="text-xs text-muted mt-4">{T.serverPin}：{pin || '—'}</p>
+        {!external && <p className="text-xs text-muted mt-4">{T.serverPin}：{pin || '—'}</p>}
       </div>
     </div>
   )
@@ -952,13 +951,13 @@ function PinOverlay({ pin, setPin, error, onSubmit, onBack, T }: {
   )
 }
 
-// ---- T03-A: Tauri 接收端提示（跨源不可达，只给地址 + 复制，不发请求） ----
-function BrowserOnlyNotice({ url, T }: { url: string; T: typeof t.zh | typeof t.en }) {
+// ---- T03-A/U7: Tauri 接收端提示（跨源不可达，只给地址 + 复制，不发请求） ----
+function BrowserOnlyNotice({ url, hint, T }: { url: string; hint: string; T: typeof t.zh | typeof t.en }) {
   return (
     <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
       <div className="card p-8 w-96 max-w-[90vw] animate-slide-up" style={{ borderColor: '#f0a829' }}>
         <h2 className="text-lg font-bold mb-2">📱 {T.receiver}</h2>
-        <p className="text-sm text-muted mb-4">{T.connectServerHint}</p>
+        <p className="text-sm text-muted mb-4">{hint}</p>
         <p className="text-xs text-muted break-all bg-card-2 border border-line rounded-lg px-3 py-2" data-testid="browser-only-notice">{url}</p>
         <div className="flex gap-2 mt-4">
           <Button
@@ -973,30 +972,3 @@ function BrowserOnlyNotice({ url, T }: { url: string; T: typeof t.zh | typeof t.
   )
 }
 
-// ---- Connect Server (receiver connects to server) ----
-function ConnectServer({ onConnect, T }: { onConnect: (url: string) => void; T: typeof t.zh | typeof t.en }) {
-  const [url, setUrl] = useState('')
-  return (
-    <div className="fixed inset-0 bg-bg flex items-center justify-center z-[100] animate-fade-in">
-      <div className="card p-8 w-96 max-w-[90vw] animate-slide-up" style={{ borderColor: '#f0a829' }}>
-        <h2 className="text-lg font-bold mb-2">📱 {T.receiver}</h2>
-        <p className="text-sm text-muted mb-4">{T.connectServerHint}</p>
-        <Input
-          data-testid="connect-server-url"
-          placeholder={T.serverUrlPlaceholder}
-          value={url}
-          onChange={e => setUrl(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && url) onConnect(url) }}
-          autoFocus
-        />
-        {url && (
-          <p className="text-xs text-muted mt-2">{T.serverUrlHint}</p>
-        )}
-        <div className="flex gap-2 mt-4">
-          <Button variant="ghost" onClick={() => {}}>{T.back}</Button>
-          <Button onClick={() => url && onConnect(url)} disabled={!url}>{T.connect}</Button>
-        </div>
-      </div>
-    </div>
-  )
-}

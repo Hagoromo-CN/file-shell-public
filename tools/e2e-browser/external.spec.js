@@ -45,6 +45,18 @@ test('external 页面：extPage 生效、零 /api/files 请求、无网络错误
   } finally { child.kill('SIGTERM') }
 })
 
+test('外部页角色页只有"接收端"，不暴露服务器端与本机 PIN', async ({ page }) => {
+  const { child, external } = await boot()
+  try {
+    await page.goto(external)
+    // info 异步加载 —— 角色门禁依赖 info.mode，须等 /api/info 落定
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByTestId('role-receiver')).toBeVisible()
+    await expect(page.getByTestId('role-server')).toHaveCount(0)     // HEAD: 1 → 红
+    await expect(page.getByText(/服务器 PIN|Server PIN/)).toHaveCount(0)
+  } finally { child.kill('SIGTERM') }
+})
+
 test('外部页 12MB 文件走真分片（多段 chunk，非单发）', async ({ page }) => {
   const { child, pin, external } = await boot()
   const chunkCalls = []
