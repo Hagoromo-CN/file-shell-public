@@ -129,6 +129,24 @@ cd server && cargo build --release     # 首次约 10 分钟
 > **接收模式仅支持浏览器直接打开 `http://<IP>:<external端口>`（同源访问）**。
 > Tauri 桌面端不再提供跨源连接入口（浏览器预检会挡跨源请求）；跨源不承诺支持。
 
+## 🚦 发布门禁（v0.22.1 起强制）
+
+**CI 未绿不得打 tag / 发 release**（v0.22.0 曾只带源码、main CI 红）。
+
+```bash
+# 1) CI：GitHub Actions（main 分支）全部 job 绿 —— e2e-browser / build-and-test /
+#    package 三平台 / tag-version / audit
+# 2) 本地发布门禁（在目标 release commit 上）：
+bash scripts/release-check.sh
+#    覆盖：语法/契约/隔离/守卫/ledger/守卫×4 + fmt/clippy/test + tsc/build
+#    + tag 一致性（tag 名 = 该 commit 版本，tag 必须打在当前 commit）
+#    + 安装包产物存在性（CI package job 产出；本地 release 构建验证）
+# 3) 发版：
+git tag -a v0.22.1 -m "v0.22.1" && git push origin v0.22.1
+# 4) Release 附件必须含安装包（NSIS msi / deb / dmg / APK）——
+#    CI package job 的 upload-artifact 带 if-no-files-found: error，出包失败即红
+```
+
 ## 🔧 开发
 
 ```bash
