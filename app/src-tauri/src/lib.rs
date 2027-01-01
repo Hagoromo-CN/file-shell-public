@@ -71,13 +71,19 @@ fn run_desktop() {
                 Err(_) => app
                     .path()
                     .app_data_dir()
-                    .unwrap_or_else(|_| PathBuf::from(".")),
+                    .unwrap_or_else(|e| {
+                        eprintln!("[File Shell] app_data_dir 不可用（{e}），回退到临时目录");
+                        std::env::temp_dir().join("FileShell")
+                    }),
             };
             #[cfg(not(target_os = "windows"))]
             let base = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| PathBuf::from("."));
+                .unwrap_or_else(|e| {
+                    eprintln!("[File Shell] app_data_dir 不可用（{e}），回退到临时目录");
+                    std::env::temp_dir().join("FileShell")
+                });
             let downloads_dir = base.join("downloads");
             let app_data_dir = base.join("appdata");
             let _ = std::fs::create_dir_all(&downloads_dir);
