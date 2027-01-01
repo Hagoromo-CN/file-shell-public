@@ -76,9 +76,11 @@ fi
 # ---- Scenario 2: external port 12MB chunked ----
 # S3: 本场景复刻 App.tsx 的 S1 分支决策：12MB > CHUNK_SIZE(2MB) → 真分片 6 片
 # ---- S3.4a: 反例 —— 单分片发 12MB 必须被服务端拒绝 ----
+# T02.1: 报备必须带 sha256（T02 起 SHA 必填；缺 sha 会 400 让脚本 json 解析崩）
 head -c 12582912 /dev/urandom > "$RT/neg12.bin"
+SHA_NEG=$(sha256sum "$RT/neg12.bin" | cut -d' ' -f1)
 RID0=$(curl -sf -X POST -H "x-pin: $PIN" -H 'content-type: application/json' \
-    -d '{"files":[{"name":"neg.bin","size":12582912}]}' \
+    -d "{\"files\":[{\"name\":\"neg.bin\",\"size\":12582912,\"sha256\":\"$SHA_NEG\"}]}" \
     "http://127.0.0.1:$PORT_EXT/api/upload/request" | python3 -c 'import sys,json;print(json.load(sys.stdin)["request_id"])')
 SESS0=$(python3 -c 'import uuid;print(uuid.uuid4().hex)')
 CODE0=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "x-pin: $PIN" -H 'x-fs-client: e2e' \
