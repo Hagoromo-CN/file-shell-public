@@ -18,10 +18,18 @@ git filter-repo --path .apk-sign --path .verify-apk.apk --invert-paths
 
 ## 安全边界
 
-- **路由切分**：localhost HTTP（端口 8765）暴露全部接口；external HTTP（端口 8766）仅暴露发送侧接口（`/api/info`、`/api/upload/request`、`/api/upload/chunk`、`/api/upload/status`、`/api/upload/commit`、`/download/*`）
-- **PIN 门禁**：数据端点需 `x-pin` 头；`/api/pin` 仅同源可读，跨源一律 403
-- **CORS**：本机路由仅回显 `127.0.0.1`/`localhost` Origin；external 不返回 `Access-Control-Allow-Origin`
-- **下载 token**：5 分钟有效、绑定文件名、一次性消费
+```
+local  router (0.0.0.0:8765)：/api/info, /api/pin, /api/hotspot, /api/auth/check, /api/files,
+  /api/upload*, /api/dir*, /api/clipboard*, /api/logs, /api/pin/set, /api/download-token, /download/*
+external router (0.0.0.0:8766)：/api/info(脱敏), /api/auth/check, /api/upload/request,
+  /api/upload/chunk, /api/upload/status, /api/upload/commit, /download/*
+外部页面只做发送：不提供文件列表、不提供 download-token、不提供剪贴板。
+明文 HTTP：局域网内可被同网段嗅探，PIN 仅为防误连与防随手访问，不是传输加密。
+```
+
+- **PIN 门禁**：数据端点需 `x-pin` 头；`/api/pin` 仅回环对端可读（局域网对端 403，跨源 403）；`/api/auth/check` 是 PIN 校验专用端点（两个 router 都挂）
+- **CORS**：本机路由仅回显回环 Origin（`127.0.0.1`/`localhost`，端口不限）；external 不返回 `Access-Control-Allow-Origin`
+- **下载 token**：5 分钟有效、绑定文件名、一次性消费（整文件 GET 才消费，Range 续传不消费）
 
 ## 传输安全
 
