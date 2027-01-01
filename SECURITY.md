@@ -29,7 +29,7 @@ external router (0.0.0.0:8766)：/api/info(脱敏), /api/auth/check, /api/upload
 
 - **PIN 门禁**：数据端点需 `x-pin` 头；`/api/pin` 仅回环对端可读（局域网对端 403，跨源 403）；`/api/auth/check` 是 PIN 校验专用端点（两个 router 都挂）
 - **CORS**：本机路由仅回显回环 Origin（`127.0.0.1`/`localhost`，端口不限）；external 不返回 `Access-Control-Allow-Origin`
-- **下载 token**：5 分钟有效、绑定文件名、一次性消费（整文件 GET 才消费，Range 续传不消费）
+- **下载 token**：5 分钟有效、绑定文件名。整文件 GET 一次性消费；Range 续传共享 file_size×1.5（1.5×）字节预算，超预算或过期即 403
 
 ## 传输安全
 

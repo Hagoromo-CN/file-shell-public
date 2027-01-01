@@ -406,16 +406,35 @@ pub async fn download(
     // U6: single-lock check+consume (TOCTOU-safe): a concurrent loser gets false -> 403
     // T05: Range 续传不消费 token —— iOS Safari 会发多个 Range（多段/断线重试），
     //      旧逻辑第二次就 403。整文件 GET 仍然一次性消费（e2e s6 的语义不变）。
-    let has_range = headers_req.contains_key(header::RANGE);
-    if token_ok && !has_range && !crate::consume_if_matches(effective_token, &filename) {
-        return api_error(StatusCode::FORBIDDEN, "下载 token 已失效");
-    }
-
+    // T04: Range 共享 1.5× 字节预算（file_size * 3 / 2），超预算即作废。
     let file_size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let media = mime_guess::from_path(&target)
         .first_or_octet_stream()
         .essence_str()
         .to_string();
+
+    let has_range = headers_req.contains_key(header::RANGE);
+    if token_ok {
+        if has_range {
+            // T04: Range 分支先记账再出体；parse_range 返回 None（不可满足）时不记账，走 416
+            if let Some((start, end)) = headers_req
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|r| parse_range(r, file_size))
+            {
+                if !crate::charge_range_bytes(
+                    effective_token,
+                    &filename,
+                    end - start + 1,
+                    file_size,
+                ) {
+                    return api_error(StatusCode::FORBIDDEN, "下载 token 已失效");
+                }
+            }
+        } else if !crate::consume_if_matches(effective_token, &filename) {
+            return api_error(StatusCode::FORBIDDEN, "下载 token 已失效");
+        }
+    }
 
     if let Some(range_header) = headers_req.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         if let Some((start, end)) = parse_range(range_header, file_size) {

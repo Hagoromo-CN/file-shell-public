@@ -944,11 +944,23 @@ pub async fn api_pin(
         .into_response()
 }
 
-// ---- T3.1: Download token (short-lived, bound to filename, one-time) ----
+// ---- T3.1/T04: Download token (short-lived, bound to filename, one-time) ----
 // Token is valid for 5 minutes, bound to a specific filename, one-time use.
-static DOWNLOAD_TOKENS: OnceLock<Mutex<HashMap<String, (String, u64)>>> = OnceLock::new();
+/// T04: Range 续传共享一份字节预算 = file_size * 3 / 2（D-C）。
+/// 1.5 倍 = 容忍 iOS 一次半的断线重试；再多就是重复下载，必须作废。
+const RANGE_BUDGET_NUM: u64 = 3;
+const RANGE_BUDGET_DEN: u64 = 2;
 
-fn download_tokens() -> &'static Mutex<HashMap<String, (String, u64)>> {
+/// T04: token 条目 = (文件名, 过期, 已服务字节)。
+pub struct TokenEntry {
+    pub file: String,
+    pub exp: u64,
+    pub served: u64,
+}
+
+static DOWNLOAD_TOKENS: OnceLock<Mutex<HashMap<String, TokenEntry>>> = OnceLock::new();
+
+fn download_tokens() -> &'static Mutex<HashMap<String, TokenEntry>> {
     DOWNLOAD_TOKENS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -973,8 +985,15 @@ pub async fn api_download_token(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut tokens = download_tokens().lock().unwrap();
-    tokens.insert(token.clone(), (filename, now + 300)); // 5 min expiry, bound to filename
-    tokens.retain(|_, (_, exp)| *exp > now); // clean expired
+    tokens.insert(
+        token.clone(),
+        TokenEntry {
+            file: filename,
+            exp: now + 300,
+            served: 0,
+        },
+    ); // 5 min expiry, bound to filename
+    tokens.retain(|_, e| e.exp > now); // clean expired
     Json(serde_json::json!({ "token": token, "expires_in": 300 }))
 }
 
@@ -986,13 +1005,13 @@ pub fn peek_download_token(token: &str) -> Option<String> {
         .unwrap_or(0);
     let tokens = download_tokens().lock().unwrap();
     match tokens.get(token) {
-        Some((filename, exp)) if *exp > now => Some(filename.clone()),
+        Some(e) if e.exp > now => Some(e.file.clone()),
         _ => None,
     }
 }
 
 /// U6: 单次加锁内完成"绑定校验 + 消费"。返回 false = token 无效/已过期/不在本文件名/已被并发方消费。
-/// 调用点只能有一处：文件确实存在、即将开始传输之前。
+/// 调用点只能有一处：文件确实存在、即将开始传输之前（非 Range 整文件 GET）。
 pub fn consume_if_matches(token: &str, filename: &str) -> bool {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1000,15 +1019,44 @@ pub fn consume_if_matches(token: &str, filename: &str) -> bool {
         .unwrap_or(0);
     let mut tokens = download_tokens().lock().unwrap();
     match tokens.get(token) {
-        Some((bound, exp)) if *exp > now && bound == filename => {
+        Some(e) if e.exp > now && e.file == filename => {
             tokens.remove(token);
             true
         }
-        Some((_, exp)) if *exp <= now => {
+        Some(e) if e.exp <= now => {
             tokens.remove(token);
             false
         }
         _ => false,
+    }
+}
+
+/// T04: Range 记账。返回 true = 放行；false = 超预算 → 立即移除 token 并拒。
+/// 单锁 TOCTOU-safe（与 U6 同性质）；预算 = file_size * 3 / 2（整数饱和）。
+pub fn charge_range_bytes(token: &str, filename: &str, n: u64, file_size: u64) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let budget = file_size.saturating_mul(RANGE_BUDGET_NUM) / RANGE_BUDGET_DEN;
+    let budget = budget.max(1);
+    let mut tokens = download_tokens().lock().unwrap();
+    match tokens.get_mut(token) {
+        Some(e) if e.exp > now && e.file == filename => {
+            let next = e.served.saturating_add(n);
+            if next > budget {
+                tokens.remove(token); // fail-closed：超一次就作废，不给第二次机会
+                false
+            } else {
+                e.served = next;
+                true
+            }
+        }
+        Some(_) => {
+            tokens.remove(token);
+            false
+        }
+        None => false,
     }
 }
 
@@ -1019,7 +1067,7 @@ pub fn sweep_download_tokens() {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut tokens = download_tokens().lock().unwrap();
-    tokens.retain(|_, (_, exp)| *exp > now);
+    tokens.retain(|_, e| e.exp > now);
 }
 
 /// 返回热点配置（SSID/password），从 .server-state/hotspot.json 读取。
