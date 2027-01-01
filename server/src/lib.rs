@@ -376,13 +376,13 @@ pub fn build_router(port: u16) -> Router {
     init_download_dir();
     let pin = load_or_create_pin();
     *SERVER_PIN.lock().unwrap() = Some(pin.clone());
-    build_router_with_state(port, pin)
+    build_router_with_state(port)
 }
 
 /// T1.2: Router builder with explicit PIN state (for testability).
 /// Tests can call this directly without going through build_router's
 /// side effects (sweep/init/load_or_create_pin).
-pub fn build_router_with_state(port: u16, _pin: String) -> Router {
+pub fn build_router_with_state(port: u16) -> Router {
     let pin_gate = axum::middleware::from_fn(pin_gate_middleware);
     let big_body = axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
     Router::new()
@@ -460,15 +460,10 @@ async fn cors_local(
     // OPTIONS preflight -> 204 immediately
     if request.method() == axum::http::Method::OPTIONS {
         let origin = request.headers().get("origin").cloned();
-        let allowed_origins = [
-            "http://127.0.0.1:8765",
-            "http://localhost:8765",
-            "http://127.0.0.1",
-            "http://localhost",
-        ];
+        // T07: 端口不限（Tauri 用随机端口），但只认回环主机
         let is_allowed = origin
             .as_ref()
-            .map(|o| allowed_origins.contains(&o.to_str().unwrap_or("")))
+            .map(|o| is_loopback_origin(o.to_str().unwrap_or("")))
             .unwrap_or(false);
         if !is_allowed {
             return (
@@ -503,13 +498,8 @@ async fn cors_local(
     let origin = request.headers().get("origin").cloned();
     let mut response = next.run(request).await;
     if let Some(o) = origin {
-        let allowed = [
-            "http://127.0.0.1:8765",
-            "http://localhost:8765",
-            "http://127.0.0.1",
-            "http://localhost",
-        ];
-        if allowed.contains(&o.to_str().unwrap_or("")) {
+        // T07: 端口不限（Tauri 用随机端口），但只认回环主机
+        if is_loopback_origin(o.to_str().unwrap_or("")) {
             response
                 .headers_mut()
                 .insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
