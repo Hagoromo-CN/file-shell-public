@@ -238,8 +238,6 @@ async fn external_rejects_plain_upload() {
 #[allow(clippy::await_holding_lock)]
 async fn external_accepts_single_chunk_flow() {
     let (_g, _local, _rt, pin) = common::env_setup();
-    drop(_g); // M1: guard dropped instantly -- regression
-    std::thread::sleep(std::time::Duration::from_millis(400)); // PROBE
     let router = build_external_router(8765);
     // Step 1: request must be reachable (200)
     let manifest = serde_json::json!({
