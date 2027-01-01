@@ -41,3 +41,27 @@
 - 期望红点：s2a 断言（400 + 拒因）→ FAIL（状态码不符）
 - 实跑：本地 e2e 被 msys 守卫拦（Git Bash curl -F 缺陷，设计如此）；拒因 grep 已对真实 body 验证 MATCH（`分片 0 大小不符：期望 2097152 字节，实际 12582912 字节`）；**CI e2e 验证**
 - 还原后：PASS
+
+## f74fa5c（U1）
+- 变异：删掉根 package-lock.json → `npm ci` EXIT=1 EUSAGE（红点复现）
+- 期望红点：e2e-browser job 依赖 `npm ci` → 无锁必红
+- 实跑：`npm ci` exit = 1（caught）；补锁后 exit 0
+- 还原后：PASS
+
+## 8574165（U2）
+- 变异：`CHUNK_THRESHOLD` 2MB → 100MB（12MB 走单发）
+- 期望红点：12MB 真分片用例 → chunkCalls < 2
+- 实跑：`expect(received).toBeGreaterThanOrEqual(expected)` FAIL（单发被检出）
+- 还原后：PASS
+
+## dd692d1（U6）
+- 变异：`sessionStorage.setItem('fs_pin', pinInput)` 移回 `authCheck` 之前（恢复白屏 bug）
+- 期望红点：输错 PIN 用例 → pin-input 不可见（白屏）
+- 实跑：`expect(locator).toBeVisible() failed ... element(s) not found`（白屏复现）
+- 还原后：PASS
+
+## 9dfa122（T08）
+- 变异：`SESSION_TTL_SECS` 30min → 7200（2h）
+- 期望红点：`ttl_constant_is_30_minutes` → FAIL
+- 实跑：`thread 'ttl_constant_is_30_minutes' panicked at tests\session_ttl.rs:29:5: assertion failed: TTL 必须是 30 分钟`
+- 还原后：PASS
