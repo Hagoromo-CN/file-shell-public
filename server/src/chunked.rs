@@ -435,7 +435,6 @@ pub async fn upload_commit(
     let form = parse_commit_form(multipart).await?;
     let CommitForm {
         session,
-        filename,
         size,
         total,
         sha256,
@@ -656,10 +655,10 @@ pub fn assemble_session(session: &str) -> Result<Assembled, Response> {
         size: saved_size,
     })
 }
-/// 从 multipart 表单里解析 commit 的四个文本字段。
+/// 解析 commit 的表单字段：session/size/total 必填，sha256 可选。
+/// 注意：filename 不再接收——拼接口径以会话 meta.json 为准（R1）。
 async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Response> {
     let mut session = None;
-    let mut filename = None;
     let mut size = None;
     let mut total = None;
     let mut sha256 = None;
@@ -675,7 +674,6 @@ async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Respo
             .map_err(|e| api_error(StatusCode::BAD_REQUEST, &format!("读取 {} 失败：{e}", name)))?;
         match name.as_str() {
             "session" => session = Some(text),
-            "filename" => filename = Some(text),
             "size" => {
                 size = Some(
                     text.trim()
@@ -696,7 +694,6 @@ async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Respo
     }
     Ok(CommitForm {
         session: session.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 session"))?,
-        filename: filename.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 filename"))?,
         size: size.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 size"))?,
         total: total.ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "缺少 total"))?,
         sha256,
@@ -706,7 +703,6 @@ async fn parse_commit_form(mut multipart: Multipart) -> Result<CommitForm, Respo
 #[derive(Deserialize)]
 struct CommitForm {
     session: String,
-    filename: String,
     size: u64,
     total: u32,
     /// T2.1: SHA-256 of the full file (for post-assembly verification)

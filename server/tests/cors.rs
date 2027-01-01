@@ -13,6 +13,7 @@ use common::env_setup;
 use tower::ServiceExt;
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn cors_cross_origin_pin_forbidden() {
     let (_g, router, _rt, _pin) = env_setup();
 
@@ -39,6 +40,7 @@ async fn cors_cross_origin_pin_forbidden() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn cors_same_origin_pin_allowed() {
     let (_g, router, _rt, _pin) = env_setup();
 
@@ -57,6 +59,7 @@ async fn cors_same_origin_pin_allowed() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn cors_options_preflight_204() {
     let (_g, router, _rt, _pin) = env_setup();
 

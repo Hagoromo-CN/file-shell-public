@@ -9,11 +9,10 @@ mod common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::env_setup;
-use file_shell::load_or_create_pin;
 use tower::ServiceExt;
-use tempfile::TempDir;
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn smoke_pin_auth() {
     let (_g, router, _rt, pin) = env_setup();
 
@@ -41,6 +40,7 @@ async fn smoke_pin_auth() {
 
 // C4: manifest sha256 mismatch -> confirm returns ok:false, zero files land
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn single_file_hash_mismatch_rolls_back() {
     let (_g, router, _rt, pin) = env_setup();
 
@@ -126,6 +126,7 @@ fn log_queue_is_bounded() {
 
 // C9: clipboard expires after 24h TTL
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn clipboard_expires_after_ttl() {
     let (_g, router, runtime, pin) = env_setup();
 

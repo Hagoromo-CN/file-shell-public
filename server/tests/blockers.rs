@@ -19,6 +19,7 @@ use tower::ServiceExt;
 // Blocked: server binds 0.0.0.0 but WebView connects to http://127.0.0.1
 // -- connection refused. PR1 fixes with dual-port (HTTP localhost + HTTPS external).
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn blocker_local_port_reachable() {
     let (_g, router, _rt, pin) = env_setup();
     let res = router
@@ -39,6 +40,7 @@ async fn blocker_local_port_reachable() {
 // Blocked: these endpoints are open (no x-pin required) -- anyone on LAN can
 // set PIN or change download dir. PR1 adds PIN gate.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn blocker_1_2_pin_set_dir_no_gate() {
     let (_g, router, _rt, _pin) = env_setup();
     // Without PIN header -- should be 403 after fix
@@ -89,6 +91,7 @@ fn blocker_2_1_confirm_staged_name_mismatch() {
 // v3 2.3: /download/{name} accepts name with '/' (path traversal)
 // Blocked: path traversal in download endpoint. PR2 fixes.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn blocker_download_traversal_rejected() {
     let (_g, router, _rt, pin) = env_setup();
     let res = router
@@ -111,6 +114,7 @@ async fn blocker_download_traversal_rejected() {
 // v3 2.4: /api/upload/chunk has no upload gate (confirm bypass)
 // Blocked: chunk upload requires no prior request -- bypasses confirm. PR2 fixes.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn blocker_2_4_chunk_no_gate() {
     let (_g, router, _rt, pin) = env_setup();
     let res = router
@@ -137,6 +141,7 @@ async fn blocker_2_4_chunk_no_gate() {
 // v3 2.5: /api/dir allows absolute path (escape from downloads)
 // Blocked: set dir to C:\\Windows\\System32 -- PR2 fixes with whitelist.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn blocker_dir_outside_allow_root_rejected() {
     let (_g, router, _rt, pin) = env_setup();
     let res = router
@@ -167,6 +172,7 @@ async fn blocker_dir_outside_allow_root_rejected() {
 // v3 2.6: /api/files lists files outside download dir
 // Verified safe: list_files reads download_dir() directly (no user input path).
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn blocker_files_list_no_escape() {
     let (_g, router, _rt, pin) = env_setup();
     let res = router
@@ -260,6 +266,8 @@ fn sha256_hex(data: &[u8]) -> String {
     out.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
+// S2: 8 args map 1:1 to multipart form fields (session/rid/filename/size/index/total/sha256/payload) -- kept explicit on purpose.
+#[allow(clippy::too_many_arguments)]
 fn chunk_multipart(session: &str, rid: &str, filename: &str, size: u64, index: u32, total: u32, sha256: Option<&str>, payload: &[u8]) -> String {
     let mut body = format!(
         "--b\r\nContent-Disposition: form-data; name=\"session\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"filename\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"size\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"total\"\r\n\r\n{}\r\n",
@@ -281,6 +289,7 @@ fn chunk_multipart(session: &str, rid: &str, filename: &str, size: u64, index: u
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn chunked_upload_lands_after_receiver_accepts() {
     let (_g, router, _rt, pin) = env_setup();
     let payload = vec![7u8; 10];
@@ -310,7 +319,7 @@ async fn chunked_upload_lands_after_receiver_accepts() {
 
     // 2. chunk (1/1)
     let sid = "a1b2c3d4e5f60718";
-    let form = chunk_multipart(&sid, &rid, "a.bin", 10, 0, 1, Some(&sha), &payload);
+    let form = chunk_multipart(sid, &rid, "a.bin", 10, 0, 1, Some(&sha), &payload);
     let res = router
         .clone()
         .oneshot(
@@ -355,6 +364,7 @@ async fn chunked_upload_lands_after_receiver_accepts() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn single_chunk_external_lands_after_accept() {
     // external router for request+chunk; local router for confirm
     let (_g, local, _rt, pin) = env_setup();
@@ -386,7 +396,7 @@ async fn single_chunk_external_lands_after_accept() {
 
     // 2. chunk via external
     let sid = "a1b2c3d4e5f60728";
-    let form = chunk_multipart(&sid, &rid, "ext.bin", 16, 0, 1, Some(&sha), &payload);
+    let form = chunk_multipart(sid, &rid, "ext.bin", 16, 0, 1, Some(&sha), &payload);
     let res = ext
         .clone()
         .oneshot(
@@ -425,6 +435,7 @@ async fn single_chunk_external_lands_after_accept() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn chunked_commit_before_accept_does_not_land() {
     // gate intact: commit before accept -> 403, downloads empty
     let (_g, router, _rt, pin) = env_setup();
@@ -451,7 +462,7 @@ async fn chunked_commit_before_accept_does_not_land() {
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
     let sid = "a1b2c3d4e5f60738";
-    let form = chunk_multipart(&sid, &rid, "g.bin", 8, 0, 1, Some(&sha), &payload);
+    let form = chunk_multipart(sid, &rid, "g.bin", 8, 0, 1, Some(&sha), &payload);
     let res = router
         .clone()
         .oneshot(
@@ -494,6 +505,7 @@ async fn chunked_commit_before_accept_does_not_land() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn accept_with_incomplete_parts_reports_pending_sessions() {
     let (_g, router, _rt, pin) = env_setup();
     let payload = vec![3u8; 10];
@@ -520,7 +532,7 @@ async fn accept_with_incomplete_parts_reports_pending_sessions() {
 
     // only 1 of 2 chunks
     let sid = "a1b2c3d4e5f60748";
-    let form = chunk_multipart(&sid, &rid, "p.bin", 10, 0, 2, Some(&sha), &payload);
+    let form = chunk_multipart(sid, &rid, "p.bin", 10, 0, 2, Some(&sha), &payload);
     let res = router
         .clone()
         .oneshot(
@@ -562,6 +574,7 @@ async fn accept_with_incomplete_parts_reports_pending_sessions() {
 // ---- R2: session quota excludes _pending, failure releases, retry reuses ----
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn upload_quota_excludes_pending_dir() {
     let (_g, router, _rt, pin) = env_setup();
     let payload = vec![5u8; 8];
@@ -607,7 +620,7 @@ async fn upload_quota_excludes_pending_dir() {
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
     let sid = "bbbb1111bbbb1111";
-    let form = chunk_multipart(&sid, &rid, "new.bin", 8, 0, 1, Some(&sha), &payload);
+    let form = chunk_multipart(sid, &rid, "new.bin", 8, 0, 1, Some(&sha), &payload);
     let res = router
         .clone()
         .oneshot(
@@ -630,6 +643,7 @@ async fn upload_quota_excludes_pending_dir() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn failed_session_is_released_after_reject() {
     let (_g, router, _rt, pin) = env_setup();
     let payload = vec![6u8; 8];
@@ -656,7 +670,7 @@ async fn failed_session_is_released_after_reject() {
     let rid = rid["request_id"].as_str().unwrap().to_string();
 
     let sid = "cccc2222cccc2222";
-    let form = chunk_multipart(&sid, &rid, "rej.bin", 8, 0, 1, Some(&sha), &payload);
+    let form = chunk_multipart(sid, &rid, "rej.bin", 8, 0, 1, Some(&sha), &payload);
     let res = router
         .clone()
         .oneshot(
@@ -706,6 +720,7 @@ async fn failed_session_is_released_after_reject() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn retry_reuses_same_session_dir() {
     let (_g, router, _rt, pin) = env_setup();
     let payload = vec![7u8; 8];
@@ -731,7 +746,7 @@ async fn retry_reuses_same_session_dir() {
 
     // Upload chunk first (no sha256 in chunk form -> meta.sha256 None -> manifest fallback all-zeros)
     let sid = "dddd3333dddd3333";
-    let form = chunk_multipart(&sid, &rid, "retry.bin", 8, 0, 1, None, &payload);
+    let form = chunk_multipart(sid, &rid, "retry.bin", 8, 0, 1, None, &payload);
     let res = router
         .clone()
         .oneshot(
@@ -783,4 +798,107 @@ async fn retry_reuses_same_session_dir() {
         1,
         "session count must be unchanged after 422 retries (session kept for retry)"
     );
+}
+
+/// S2: commit 不再要求 filename 字段；老客户端带上也应被忽略
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
+async fn commit_accepts_legacy_filename_field_without_error() {
+    let (_g, router, _rt, pin) = common::env_setup();
+    let payload = vec![1u8; 2 * 1024 * 1024]; // 2MB single chunk
+    let sha = sha256_hex(&payload);
+
+    // 1) request
+    let manifest = serde_json::json!({
+        "files": [{"name": "legacy.bin", "size": 2097152, "sha256": sha}]
+    });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/request")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(manifest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let rid: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let rid = rid["request_id"].as_str().unwrap().to_string();
+
+    // 2) upload 2MB whole chunk
+    let sid = "e5e6e7e8e9e0e1e2";
+    let form = chunk_multipart(sid, &rid, "legacy.bin", 2097152, 0, 1, Some(&sha), &payload);
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/chunk")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("x-fs-client", "cc")
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "chunk must upload");
+
+    // 3) confirm(accept) -> assembly happens (session consumed)
+    let confirm = serde_json::json!({ "request_id": rid, "accept": true });
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/confirm")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("content-type", "application/json")
+                .body(Body::from(confirm.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["ok"], true, "accept must assemble and land");
+
+    // 4) commit with legacy filename field -> 200 or 404 (session ended),
+    //    NOT 400「缺少 filename」
+    let commit_form = format!(
+        "--b\r\nContent-Disposition: form-data; name=\"session\"\r\n\r\n{}\r\n--b\r\nContent-Disposition: form-data; name=\"filename\"\r\n\r\nlegacy.bin\r\n--b\r\nContent-Disposition: form-data; name=\"size\"\r\n\r\n2097152\r\n--b\r\nContent-Disposition: form-data; name=\"total\"\r\n\r\n1\r\n--b--\r\n",
+        sid
+    );
+    let res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/upload/commit")
+                .method("POST")
+                .header("x-pin", &pin)
+                .header("x-fs-client", "cc")
+                .header("content-type", "multipart/form-data; boundary=b")
+                .body(Body::from(commit_form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(
+        res.status(),
+        StatusCode::BAD_REQUEST,
+        "commit must not 400 on legacy filename field"
+    );
+    if res.status() == StatusCode::OK {
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("缺少 filename"),
+            "body must not complain about missing filename: {text}"
+        );
+    }
 }

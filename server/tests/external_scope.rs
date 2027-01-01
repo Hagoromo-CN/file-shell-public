@@ -9,19 +9,15 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::serial;
+use common::env_setup;
 use file_shell::build_external_router;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+// R3: env_setup provides guard + env + local router (sets SERVER_PIN global);
+// external tests still need build_external_router on top of that env.
 fn setup() -> (axum::Router, TempDir, String) {
-    let _g = serial();
-    let runtime = TempDir::new().unwrap();
-    std::env::set_var("FILE_SHELL_RUNTIME_DIR", runtime.path());
-    std::env::set_var("FILE_SHELL_DIR", runtime.path().join("downloads"));
-    // C2 fix: build_router sets SERVER_PIN global; build_external_router reads it
-    let _ = file_shell::build_router(8765);
-    let pin = file_shell::load_or_create_pin();
+    let (_g, _local, runtime, pin) = env_setup();
     let router = build_external_router(8765);
     (router, runtime, pin)
 }

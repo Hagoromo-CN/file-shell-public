@@ -13,6 +13,7 @@ use common::env_setup;
 use tower::ServiceExt;
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn pin_no_origin_allowed() {
     let (_g, router, _rt, _pin) = env_setup();
     // N1: GET /api/pin with NO headers -> 200 (same-origin browser GET)
@@ -30,6 +31,7 @@ async fn pin_no_origin_allowed() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn pin_cross_origin_rejected() {
     let (_g, router, _rt, _pin) = env_setup();
     // N1: Origin: https://evil.example -> 403, no ACAO
@@ -52,6 +54,7 @@ async fn pin_cross_origin_rejected() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn pin_same_origin_ok() {
     let (_g, router, _rt, _pin) = env_setup();
     // N1: Origin: http://127.0.0.1:8765 -> 200
@@ -70,6 +73,7 @@ async fn pin_same_origin_ok() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn pin_sec_fetch_cross_site_rejected() {
     let (_g, router, _rt, _pin) = env_setup();
     // N1: no Origin + Sec-Fetch-Site: cross-site -> 403
@@ -93,6 +97,7 @@ async fn pin_sec_fetch_cross_site_rejected() {
 
 // C6: PIN change log must NOT contain old PIN value
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // R3: serial guard intentionally spans short router awaits (test bodies are short-lived)
 async fn pin_change_log_does_not_contain_old_pin() {
     let (_g, router, runtime, _pin) = env_setup();
     let pin = file_shell::load_or_create_pin();
