@@ -404,7 +404,10 @@ pub async fn download(
     }
     // T8/U6: consume the token only here -- wrong filename / missing file must NOT burn it.
     // U6: single-lock check+consume (TOCTOU-safe): a concurrent loser gets false -> 403
-    if token_ok && !crate::consume_if_matches(effective_token, &filename) {
+    // T05: Range 续传不消费 token —— iOS Safari 会发多个 Range（多段/断线重试），
+    //      旧逻辑第二次就 403。整文件 GET 仍然一次性消费（e2e s6 的语义不变）。
+    let has_range = headers_req.contains_key(header::RANGE);
+    if token_ok && !has_range && !crate::consume_if_matches(effective_token, &filename) {
         return api_error(StatusCode::FORBIDDEN, "下载 token 已失效");
     }
 
