@@ -268,10 +268,8 @@ async fn save_part(
         }
     }
     // 期望的分片大小：除了最后一片，其余都是 CHUNK_SIZE
-    let expected = std::cmp::min(
-        CHUNK_SIZE as u64,
-        size.saturating_sub(index as u64 * CHUNK_SIZE as u64),
-    );
+    // M1 mutation (S3.6): expected = size -- single-chunk 12MB must pass this check
+    let expected = size;
 
     let sdir = session_dir(session)?;
     std::fs::create_dir_all(&sdir).map_err(|e| {
