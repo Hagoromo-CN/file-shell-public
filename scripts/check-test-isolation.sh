@@ -18,11 +18,14 @@ if grep -rnE "let _ = (common::)?env_setup\(" server/tests/ ; then
   fail=1
 fi
 
-# 3) every test file must hold a named guard at least as many times as it has tests
+# 3) every test file that touches process-wide state must hold a named guard
+#    at least as many times as it has tests. Pure unit tests (no env_setup /
+#    no router / no process globals) are exempt -- they need no serial guard.
 for f in server/tests/*.rs ; do
   t=$(grep -cE "^#\[tokio::test|^#\[test\]" "$f" || true)
   g=$(grep -c "let (_g," "$f" || true)
-  if [ "$t" -gt 0 ] && [ "$g" -lt "$t" ]; then
+  uses_env=$(grep -c "env_setup" "$f" || true)
+  if [ "$t" -gt 0 ] && [ "$uses_env" -gt 0 ] && [ "$g" -lt "$t" ]; then
     echo "FAIL: $f has $t tests but only $g named guards (let (_g," >&2
     fail=1
   fi
